@@ -46,6 +46,8 @@ class Deletion:
     rule_count: int
     endpoint_count: int
     source_count: int
+    discovery_count: int
+    candidate_count: int
 
     @property
     def resource(self) -> Project | Target:
@@ -338,7 +340,14 @@ class Catalog(CatalogSelection):
                     raise InputError("The target changed. Review the deletion again.")
             if project != plan.project or await repository.dependent_counts(
                 project.id, target_id
-            ) != (plan.target_count, plan.rule_count, plan.endpoint_count, plan.source_count):
+            ) != (
+                plan.target_count,
+                plan.rule_count,
+                plan.endpoint_count,
+                plan.source_count,
+                plan.discovery_count,
+                plan.candidate_count,
+            ):
                 raise InputError(
                     "The project or its dependent counts changed. Review the deletion again."
                 )

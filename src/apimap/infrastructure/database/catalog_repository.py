@@ -21,6 +21,7 @@ from apimap.infrastructure.database.catalog_models import (
     ScopeRuleRow,
     TargetRow,
 )
+from apimap.infrastructure.database.discovery_models import DiscoveryCandidateRow, DiscoveryRunRow
 from apimap.infrastructure.database.inventory_models import EndpointRow, EndpointSourceRow
 from apimap.infrastructure.database.session import DatabaseOptions, open_database
 from apimap.shared.exceptions import DatabaseError, InputError
@@ -280,7 +281,7 @@ class CatalogRepository:
 
     async def dependent_counts(
         self, project_id: UUID, target_id: UUID | None
-    ) -> tuple[int, int, int, int]:
+    ) -> tuple[int, int, int, int, int, int]:
         targets = (
             select(func.count()).select_from(TargetRow).where(TargetRow.project_id == project_id)
         )
@@ -310,7 +311,20 @@ class CatalogRepository:
         target_count, rule_count, endpoint_count, source_count = (
             await self._session.execute(query)
         ).one()
-        return target_count, rule_count, endpoint_count, source_count
+        discovery_counts = []
+        for model in (DiscoveryRunRow, DiscoveryCandidateRow):
+            query = select(func.count()).select_from(model).where(model.project_id == project_id)
+            if target_id is not None:
+                query = query.where(model.target_id == target_id)
+            discovery_counts.append((await self._session.scalar(query)) or 0)
+        return (
+            target_count,
+            rule_count,
+            endpoint_count,
+            source_count,
+            discovery_counts[0],
+            discovery_counts[1],
+        )
 
     async def delete(self, project_id: UUID, target_id: UUID | None) -> None:
         rules = delete(ScopeRuleRow).where(ScopeRuleRow.project_id == project_id)

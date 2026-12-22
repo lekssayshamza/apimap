@@ -87,7 +87,10 @@ class EndpointSourceRow(CatalogBase):
             "AND source_location IS NULL AND document_title IS NULL AND document_version IS NULL) "
             "OR (source_type = 'openapi' AND document_hash IS NOT NULL "
             "AND document_hash ~ '^[0-9a-f]{64}$' AND source_identifier ~ '^[0-9a-f]{64}$' "
-            "AND source_location IS NOT NULL AND source_location LIKE '#/paths/%')",
+            "AND source_location IS NOT NULL AND source_location LIKE '#/paths/%') "
+            "OR (source_type = 'passive' AND source_identifier ~ '^[0-9a-f]{64}$' "
+            "AND source_location IS NOT NULL AND document_hash IS NULL "
+            "AND document_title IS NULL AND document_version IS NULL)",
             name="ck_endpoint_sources_kind",
         ),
         CheckConstraint("last_seen_at >= first_seen_at", name="ck_endpoint_sources_seen"),

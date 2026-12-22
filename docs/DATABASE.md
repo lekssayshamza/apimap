@@ -42,15 +42,19 @@ Alembic revision `0004_transport_policy` adds the two network-policy columns to 
 
 The composite foreign key points to `targets(project_id, id)` and restricts deletes. A unique constraint on `(project_id, target_id, effect, category, pattern)` catches duplicates, including disabled rules. Opposite effects may share a pattern because exclusions take precedence. Rules apply to URLs. The transport checks resolved IP policy separately. See the [scope guide](SCOPE_MANAGEMENT.md).
 
-### Discovery
-- `id`
-- `project_id`
-- `target_id`
-- `mode`
-- `status`
-- `configuration_snapshot JSONB`
-- `started_at`, `completed_at`
-- summary counters and diagnostic metadata
+### Discovery run
+
+Implemented table `discovery_runs` has UUID identity, project and target ownership, status,
+UTC start and finish timestamps, and a JSONB details projection containing selected methods,
+validated limits, counters, and method outcomes. Composite target ownership is enforced.
+
+### Discovery candidate
+
+Implemented table `discovery_candidates` has UUID identity and composite run ownership,
+a sanitized URL, nullable method, pending review status, UTC observation timestamps, and
+typed JSONB metadata containing category, confidence, and distinct sources. The unique
+key over run, URL, and method treats null methods as equal. Confirmed target deletion
+cascades to its runs and candidates. Endpoint provenance retains stable passive source identities.
 
 ### Endpoint
 
@@ -317,3 +321,9 @@ Requirements:
 - `doctor` reports migration drift but does not silently mutate.
 - Backups must include PostgreSQL data, evidence objects, configuration needed for recovery, and separately protected encryption key material.
 - Document restore order and verify with automated recovery tests.
+
+## Discovery persistence
+
+Revision 0005_discovery adds discovery_runs and discovery_candidates. Composite foreign keys enforce target ownership and run ownership. Candidates are unique by run, sanitized URL, and nullable method with NULLS NOT DISTINCT. JSONB holds typed source projections and run limits/outcomes. Discovery history cascades with confirmed target deletion. Existing endpoint_sources accepts passive provenance with stable fingerprints.
+
+See the [passive discovery guide](PASSIVE_DISCOVERY.md).

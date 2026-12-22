@@ -236,9 +236,11 @@ class HTTPTransport:
         *,
         limits: TransportLimits = TransportLimits(),
         lookup: AddressLookup = _system_lookup,
+        allow_url: Callable[[Target, NormalizedURL], bool] | None = None,
     ) -> None:
         self._load_scope = load_scope
         self._lookup = lookup
+        self._allow_url = allow_url
         self._limits = limits
         self._slots = asyncio.Semaphore(limits.max_concurrency)
         self._next_request: dict[str, float] = {}
@@ -257,7 +259,9 @@ class HTTPTransport:
             target = scope.target
             if (target.project_id, target.id) != (context.project_id, context.target_id):
                 raise _Failure(TransportError.POLICY_UNAVAILABLE)
-            if not evaluate_scope(scope, url.text).allowed:
+            if not evaluate_scope(scope, url.text).allowed or (
+                self._allow_url is not None and not self._allow_url(target, url)
+            ):
                 raise _Failure(TransportError.SCOPE_DENIED)
 
             # No await between accounting and admission, including across concurrent callers.

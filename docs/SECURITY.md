@@ -218,3 +218,9 @@ Use controlled local test servers only.
 - A local master key does not protect against a fully compromised user account or root.
 - Absence of a finding does not prove an endpoint is secure.
 - A finding marked not observed in a later scan does not by itself prove remediation.
+
+## Passive resource inspection
+
+Milestone 5 routes every request through the existing transport, with fresh target scope and lifecycle. It never changes network exceptions. Only registered root, well-known robots/sitemap, declared sitemaps, and root-referenced scripts are fetched. Candidate queries are removed and credentials rejected. Unknown methods remain candidates. Known-method endpoints require scope validation and enter pending review.
+
+See the [passive discovery guide](PASSIVE_DISCOVERY.md).

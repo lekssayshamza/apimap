@@ -84,7 +84,14 @@ Implemented:
 
 Discovery and assessment retain their own implementation and security review gates. [Transport guide](HTTP_TRANSPORT.md) · [Milestone 4 ADR](adr/0005-http-transport.md)
 
-## Milestone 5 — Credential manager
+## Milestone 5 — Passive API discovery
+
+Implemented bounded root HTML, robots, sitemap, and explicitly referenced JavaScript inspection.
+Discovery runs and candidates persist with method outcomes and source attribution.
+Known-method candidates integrate with pending endpoint inventory while preserving reviews.
+See [the discovery guide](PASSIVE_DISCOVERY.md) and [ADR 0006](adr/0006-passive-discovery.md).
+
+## Deferred — Credential manager
 
 Deliverables:
 - Interactive auth profile creation/update/deletion.
@@ -100,10 +107,10 @@ Acceptance:
 - No secrets in terminal, logs, exception output, or DB plaintext fields.
 - Linux permissions and symlink behavior tested.
 
-## Milestone 6 — Discovery adapters
+## Milestone 6 — Further discovery adapters
 
 Implement in bounded sub-milestones:
-- Public metadata/robots/sitemap adapter.
+- Public metadata, robots, sitemap, and root-referenced JavaScript shipped in Milestone 5.
 - OpenAPI/Swagger discovery adapter.
 - Bounded crawler.
 - JavaScript bundle analyzer.

@@ -2,7 +2,7 @@
 
 APIMAP (API Discovery & Security Assessment Framework) is a local-first command-line project for API discovery and security assessment on Linux.
 
-APIMAP provides a persistent endpoint inventory with local OpenAPI imports, manual registration, review, and JSON export. Milestone 4 adds a standalone HTTP transport for explicit, scope-checked GET requests. Automated discovery and security assessment remain planned.
+APIMAP provides a persistent endpoint inventory with local OpenAPI imports, manual registration, review, and JSON export. Milestone 4 adds a standalone HTTP transport for explicit, scope-checked GET requests. Security assessment remains planned.
 
 ## Development installation
 
@@ -104,3 +104,9 @@ python -m pre_commit validate-config
 ```
 
 See the [contribution guide](CONTRIBUTING.md) for local hooks and integration tests, and the [engineering specification](docs/README.md) for the project design.
+
+## Passive discovery
+
+Milestone 5 provides bounded root, robots, sitemap, and referenced JavaScript inspection. Run apimap discover run --target TARGET --confirm-authorized after applying migrations. Inspect persisted results with discover list, discover show RUN_UUID, and discover candidates RUN_UUID.
+
+See the [passive discovery guide](docs/PASSIVE_DISCOVERY.md).

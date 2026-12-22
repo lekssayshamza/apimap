@@ -53,7 +53,7 @@ def test_upgrade_and_edit_network_policy(postgres_url: URL) -> None:
         )
     assert _revision(postgres_url) == "0003_inventory"
     run(upgrade_database(options))
-    assert _revision(postgres_url) == "0004_transport_policy"
+    assert _revision(postgres_url) == "0005_discovery"
     with _connect(postgres_url) as db:
         assert db.execute(
             "SELECT allow_private_networks, allow_loopback FROM targets WHERE id = %s",

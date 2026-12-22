@@ -283,3 +283,9 @@ Use local controlled HTTP test servers and isolated PostgreSQL databases. Automa
 - Docker Compose: optional managed local PostgreSQL.
 
 Pin or constrain dependencies deliberately. Do not blindly select newest versions without compatibility testing.
+
+## Passive discovery
+
+Milestone 5 uses discovery.engine and discovery.inspection with domain discovery records and an injected fetch callback. application.discovery adapts the existing HTTPTransport and coordinates short database transactions. Inspectors have no client or persistence dependency.
+
+See the [passive discovery guide](PASSIVE_DISCOVERY.md).

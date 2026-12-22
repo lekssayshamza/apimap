@@ -45,6 +45,7 @@ class ReviewStatus(StrEnum):
 class SourceType(StrEnum):
     OPENAPI = "openapi"
     MANUAL = "manual"
+    PASSIVE = "passive"
 
 
 class ParameterLocation(StrEnum):

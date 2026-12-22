@@ -55,7 +55,7 @@ def test_upgrade_preserves_the_historical_baseline(postgres_url: URL) -> None:
         assert connection.execute("SELECT to_regclass('public.projects')").fetchone() == (None,)
     result = run_cli("db", "upgrade")
     assert result.returncode == 0, result.stderr
-    assert _revision(postgres_url) == "0004_transport_policy"
+    assert _revision(postgres_url) == "0005_discovery"
 
 
 def test_cli_creates_projects_and_persists_workspace_selection(
