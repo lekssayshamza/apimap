@@ -27,6 +27,10 @@ class WorkspacePaths:
     def managed_file(self) -> Path:
         return self.config / "db.env"
 
+    @property
+    def current_project_file(self) -> Path:
+        return self.config / "current-project"
+
 
 def resolve_workspace() -> WorkspacePaths:
     """Resolve all workspace paths without creating them."""
@@ -91,8 +95,8 @@ def _open_workspace_directory(path: Path) -> int:
 
 
 @contextmanager
-def initialize_directories(paths: WorkspacePaths) -> Iterator[None]:
-    """Prepare private workspace roots and serialize updates made by APIMAP init."""
+def lock_configuration(paths: WorkspacePaths) -> Iterator[None]:
+    """Prepare the private config directory and serialize workspace configuration writes."""
     try:
         paths.config.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor = _open_workspace_directory(paths.config)
@@ -105,10 +109,9 @@ def initialize_directories(paths: WorkspacePaths) -> Iterator[None]:
         try:
             flock(descriptor, LOCK_EX | LOCK_NB)
         except BlockingIOError:
-            raise ConfigurationError("Another APIMAP init is running for this workspace.") from None
-        for directory in (paths.data, paths.cache, paths.state):
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.close(_open_workspace_directory(directory))
+            raise ConfigurationError(
+                "Another APIMAP init or configuration update is running for this workspace."
+            ) from None
         yield
         os.fsync(descriptor)
     except OSError:
@@ -117,6 +120,16 @@ def initialize_directories(paths: WorkspacePaths) -> Iterator[None]:
         ) from None
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def initialize_directories(paths: WorkspacePaths) -> Iterator[None]:
+    """Prepare private workspace roots and serialize updates made by APIMAP init."""
+    with lock_configuration(paths):
+        for directory in (paths.data, paths.cache, paths.state):
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.close(_open_workspace_directory(directory))
+        yield
 
 
 def write_private_file(path: Path, text: str, *, previous: LocalFile | None = None) -> None:

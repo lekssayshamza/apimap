@@ -7,6 +7,8 @@ import typer
 from apimap.cli.commands.database import create_database_cli
 from apimap.cli.commands.doctor import doctor
 from apimap.cli.commands.initialize import initialize_command
+from apimap.cli.commands.project import create_project_cli
+from apimap.cli.commands.target import create_target_cli
 from apimap.cli.output import OutputOptions
 from apimap.infrastructure.installation import installed_distribution
 
@@ -46,6 +48,10 @@ def create_app() -> typer.Typer:
         version: Annotated[
             bool, typer.Option("--version", "-V", help="Print the installed version.")
         ] = False,
+        project: Annotated[
+            str | None,
+            typer.Option("--project", "-p", help="Use a project slug or UUID for this invocation."),
+        ] = None,
     ) -> None:
         options = OutputOptions(no_color=no_color, verbose=verbose, quiet=quiet)
         if version:
@@ -56,6 +62,7 @@ def create_app() -> typer.Typer:
         if context.invoked_subcommand is None:
             typer.echo(context.get_help())
         context.obj = options
+        context.meta["project"] = project
 
     @app.command("version")
     def version_command(context: typer.Context) -> None:
@@ -67,4 +74,6 @@ def create_app() -> typer.Typer:
     app.add_typer(
         create_database_cli(), name="db", help="Inspect and maintain the workspace database."
     )
+    app.add_typer(create_project_cli(), name="project", help="Manage workspace projects.")
+    app.add_typer(create_target_cli(), name="target", help="Manage targets and their URL scope.")
     return app

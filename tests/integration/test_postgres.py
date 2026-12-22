@@ -87,18 +87,24 @@ def test_async_sessions_commit_and_rollback_and_release_connections(postgres_url
     assert open_clients == (1,)
 
 
-def test_baseline_and_repeat_upgrade(postgres_url: URL) -> None:
+def test_head_and_repeat_upgrade(postgres_url: URL) -> None:
     options = DatabaseOptions(postgres_url, 5, 1, 0)
     initial = run(inspect_database(options))
     assert initial.migration is not None and initial.migration.pending
     assert initial.migration.current == ()
     result = run(upgrade_database(options))
     assert result.migration is not None and not result.migration.pending
-    assert result.migration.current == ("0001_workspace",)
+    assert result.migration.current == ("0002_catalog",)
     assert run(upgrade_database(options)) == result
     with _connect(postgres_url) as connection:
         tables = connection.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-        assert tables.fetchall() == [("alembic_version",)]
+        assert {row[0] for row in tables} == {
+            "alembic_version",
+            "projects",
+            "targets",
+            "target_scope_rules",
+            "audit_events",
+        }
 
 
 def test_external_cli_init_and_doctor_are_safe(postgres_url: URL, tmp_path: Path) -> None:
@@ -128,13 +134,13 @@ def test_external_cli_init_and_doctor_are_safe(postgres_url: URL, tmp_path: Path
     initialized = run_cli("init", "--non-interactive", "--yes")
     assert initialized.returncode == 0, initialized.stderr
     assert paths.config_file.stat().st_ino == config.st_ino
-    assert _revision(postgres_url) == "0001_workspace"
+    assert _revision(postgres_url) == "0002_catalog"
     status = run_cli("db", "status")
     assert status.returncode == 0, status.stderr
-    assert "0001_workspace" in status.stdout
+    assert "0002_catalog" in status.stdout
     result = run_cli("db", "upgrade")
     assert result.returncode == 0, result.stderr
-    assert "0001_workspace" in result.stdout
+    assert "0002_catalog" in result.stdout
 
 
 def test_unknown_revision_preserves_connectivity_and_refuses_upgrade(postgres_url: URL) -> None:
@@ -183,4 +189,4 @@ def test_interactive_init_hides_url_and_requires_migration_confirmation(
     assert url in config.read_text()
     applied = run_cli("init", "--non-interactive", "--yes")
     assert applied.returncode == 0, applied.stderr
-    assert _revision(postgres_url) == "0001_workspace"
+    assert _revision(postgres_url) == "0002_catalog"

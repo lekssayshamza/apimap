@@ -2,7 +2,7 @@
 
 APIMAP (API Discovery & Security Assessment Framework) is a local-first command-line project for API discovery and security assessment on Linux.
 
-Milestone 1 provides workspace initialization, PostgreSQL connectivity, and Alembic migrations. API discovery, security assessment, and application data models are planned for later milestones.
+Milestone 2 adds persistent projects, targets, scope rules, and offline scope preview. API discovery, HTTP execution, and security assessment remain planned.
 
 ## Development installation
 
@@ -26,6 +26,11 @@ apimap init
 apimap doctor
 apimap db status
 apimap db upgrade
+apimap project create --name Payments --slug payments
+apimap project use payments
+apimap target add --name production-api --url https://api.example.com
+apimap target scope add production-api --exclude-path /admin/
+apimap target scope preview production-api --url https://api.example.com/v2/users
 ```
 
 Place global options before the command. `--no-color` disables color in command output. `--verbose` (`-v`) enables debug events and shows stack frames for unexpected errors. `--quiet` (`-q`) suppresses successful diagnostics and still prints errors. The version commands print the installed package version regardless of local settings.
@@ -42,6 +47,12 @@ Place global options before the command. `--no-color` disables color in command 
 | `3` | PostgreSQL, migration, or managed deployment error |
 | `6` | Cancelled with Ctrl-C |
 | `7` | A required dependency is unavailable |
+
+## Projects, targets, and scope
+
+`project use` saves a project UUID in the workspace. Put `--project SLUG_OR_UUID` before a command to override it for that invocation. Target names are scoped to their project. Archiving preserves records. Permanent delete shows the impact and requires the exact resource UUID.
+
+Scope preview evaluates the target scheme, effective port, hostname, and path without contacting the candidate URL or resolving DNS. Subdomains require explicit opt-in, and exclusions always win. See the [scope management guide](docs/SCOPE_MANAGEMENT.md) for commands, URL normalization, and limitations.
 
 ## Configuration
 

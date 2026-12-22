@@ -8,6 +8,7 @@ class ExitCode(IntEnum):
     ERROR = 1
     INVALID_INPUT = 2
     DATABASE_ERROR = 3
+    SCOPE_DENIED = 4
     CANCELLED = 6
     MISSING_DEPENDENCY = 7
 
@@ -20,6 +21,12 @@ class ApimapError(Exception):
 
 class ConfigurationError(ApimapError):
     """The local configuration could not be loaded or validated."""
+
+    exit_code = ExitCode.INVALID_INPUT
+
+
+class InputError(ApimapError):
+    """A request contains invalid input or violates a catalog lifecycle rule."""
 
     exit_code = ExitCode.INVALID_INPUT
 

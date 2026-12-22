@@ -142,6 +142,8 @@ src/apimap/
 
 Use dependency injection at application boundaries. Avoid a global service locator and avoid passing a database session through every module.
 
+The Milestone 2 catalog uses `application.catalog` to coordinate operations, immutable snapshots in `domain.catalog` and `domain.scope`, and an `infrastructure.database` repository to hide SQLAlchemy session and ORM details. `domain.urls` normalizes input using the standard library and IDNA support. Scope preview consumes the same pure evaluator future transport code can call with a policy snapshot. The evaluator accepts URLs as data and opens no network connections. [ADR 0003](adr/0003-catalog-scope.md)
+
 ## 5. Discovery adapter contract
 
 Each built-in adapter declares:
@@ -240,6 +242,8 @@ Use SQLAlchemy 2.x and Alembic. Separate:
 - Application services.
 
 Repositories should expose use-case-oriented methods rather than generic query builders everywhere. Use explicit transaction boundaries for multi-record operations.
+
+Catalog mutations lock their project while checking lifecycle state, writing related rows, and recording audit events. Scope snapshots use a shared project lock so roots and rules are read together. Edit and deletion confirmations run outside write transactions. The confirming write rechecks the reviewed target state or deletion counts. The current project UUID lives in private workspace configuration and is validated against PostgreSQL when a command uses it.
 
 ## 10. Reporting
 

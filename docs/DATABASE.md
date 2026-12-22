@@ -15,32 +15,29 @@ Local installation-level configuration. Initial v1 is single-user; no user/accou
 
 ### Project
 - `id UUID PRIMARY KEY`
-- `name`
-- `description NULL`
+- `name`, optional `description`
+- `slug`, globally unique and stable
 - `status` (active/archived)
-- `created_at`, `updated_at`
+- `created_at`, `updated_at`, `archived_at`
 
-Project names should have a documented uniqueness policy. Do not assume global uniqueness unless selected.
+Display names may repeat. The slug is a lowercase ASCII identifier derived from the name or supplied explicitly. Names are required and have a 120-character limit. A lifecycle check pairs `archived_at` with archived status.
 
 ### Target
-- `id UUID PRIMARY KEY`
-- `project_id UUID NOT NULL`
-- `name`
-- `base_url`
-- `status`
-- `created_at`, `updated_at`
+- `id UUID PRIMARY KEY`, `project_id UUID NOT NULL`
+- `name`, optional `description`
+- `root_url` and `root_hostname`, normalized by the scope URL parser
+- `status` (active/archived), `include_subdomains` (default false)
+- `created_at`, `updated_at`, `archived_at`
 
-Use composite uniqueness/foreign-key patterns where needed to ensure project ownership consistency.
+The project foreign key restricts deletion. A target name is unique within its project and compared exactly after trimming and NFC normalization. The `(project_id, id)` unique key supports composite references from scope rules and future dependent tables. An index on `(project_id, status)` supports filtered target lists.
 
 ### Target scope rule
-- `id`
-- `target_id`
-- `rule_type` (allow_host, deny_host, allow_path, deny_path, allow_ip_range, deny_ip_range)
-- `pattern` or normalized network value
-- `enabled`
-- `created_at`, `updated_at`
+- `id UUID PRIMARY KEY`, `project_id`, `target_id`
+- `effect` (allow/exclude), `category` (host/path)
+- `pattern` (normalized exact host or path-segment prefix)
+- `enabled`, `created_at`, optional `description`
 
-Do not rely on string-prefix matching for hosts or paths. Scope interpretation belongs to a canonicalization and policy component.
+The composite foreign key points to `targets(project_id, id)` and restricts deletes. A unique constraint on `(project_id, target_id, effect, category, pattern)` catches duplicates, including disabled rules. Opposite effects may share a pattern because exclusions take precedence. IP range policy belongs to a future transport milestone. See the [scope guide](SCOPE_MANAGEMENT.md).
 
 ### Discovery
 - `id`
@@ -241,16 +238,10 @@ Evidence objects may be referenced by multiple metadata records. Deletion must b
 - generated_at
 
 ### Audit event
-- `id`
-- `project_id NULL`
-- `target_id NULL`
-- `actor` (initially local OS user metadata; do not treat as strong identity)
-- `event_type`
-- resource type/id
-- sanitized event metadata
-- `created_at`
+- `id UUID PRIMARY KEY`, `project_id`, optional `target_id` and `rule_id`
+- `actor_uid` (local Unix UID for attribution), `action`, `created_at`
 
-Never store secrets, raw credentials, or unredacted sensitive response bodies in audit events.
+Milestone 2 events record fixed action names and resource UUIDs, with no free-form payload. Events survive resource deletion, so audit identifiers intentionally have no live foreign keys. Query history by `(project_id, created_at)`. Database catalog changes and their events share a transaction.
 
 ## 3. Referential integrity
 
@@ -324,6 +315,7 @@ Requirements:
 ## 8. Migrations and backups
 
 - Alembic owns all schema changes.
+- `0001_workspace` is the original baseline. `0002_catalog` adds projects, targets, scope rules, and audit events.
 - No automatic destructive schema reset.
 - `doctor` reports migration drift but does not silently mutate.
 - Backups must include PostgreSQL data, evidence objects, configuration needed for recovery, and separately protected encryption key material.

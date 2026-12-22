@@ -28,53 +28,35 @@ Acceptance:
 - CI runs lint, type checks, and tests.
 - No unnecessary empty modules.
 
-## Milestone 1 — Workspace, configuration, and initialization
+## Milestone 1 — Workspace and PostgreSQL infrastructure
 
 Deliverables:
-- Linux workspace paths.
-- Typed configuration loading and precedence.
-- `apimap init`, `doctor`, `config show/get/set`.
-- Safe first-run behavior and filesystem permissions.
+- XDG workspace, typed configuration, and safe first-run permissions.
+- `apimap init`, read-only `doctor`, and PostgreSQL lifecycle commands.
+- SQLAlchemy async sessions, the Alembic baseline, and managed Compose or external PostgreSQL.
 
 Acceptance:
-- Fresh initialization works.
-- Re-running init does not overwrite state.
-- Doctor is read-only and gives actionable diagnostics.
-- Configuration validation and precedence are tested.
+- Initialization is repeatable and preserves existing settings.
+- Installed distributions include Compose and Alembic resources.
+- Managed database commands only control the selected workspace deployment.
+- PostgreSQL tests pass against isolated services.
 
-## Milestone 2 — PostgreSQL and persistence foundation
+## Milestone 2 — Projects, targets, and scope management
 
 Deliverables:
-- Docker Compose PostgreSQL option.
-- SQLAlchemy engine/session management.
-- Alembic migrations.
-- Project and target models/repositories.
-- `db status/start/stop/upgrade`.
-- Basic backup design spike.
+- Persistent project and target management with a workspace-local current project.
+- Scope rules, offline URL normalization and evaluation, and subdomain opt-in.
+- Archive, UUID-confirmed permanent deletion, and focused audit events.
 
 Acceptance:
-- Migrations create a clean database.
-- Upgrade from previous migration works.
-- Project/target relationships and ownership constraints are tested.
-- Managed DB commands never control an external database.
+- Composite foreign keys prevent cross-project scope associations.
+- Hosts and paths use boundary-aware rules, exclusions always win, and subdomains begin disabled.
+- Scope preview is independent of DNS, HTTP, and connection-time controls.
+- Installed Alembic migrations upgrade both fresh databases and the Milestone 1 baseline.
 
-## Milestone 3 — Projects, targets, and scope engine
+The milestone numbering reflects the implemented PostgreSQL foundation in Milestone 1 and catalog and scope workflows in Milestone 2. [Milestone 1 ADR](adr/0002-workspace-postgresql.md) · [Milestone 2 ADR](adr/0003-catalog-scope.md)
 
-Deliverables:
-- Project/target CLI workflows.
-- Scope rule model and effective-scope evaluator.
-- URL/host/path canonicalization.
-- Subdomain opt-in.
-- Initial destination IP policy.
-
-Acceptance:
-- Host suffix confusion tests pass.
-- Exclusions override inclusions.
-- Subdomains are excluded by default.
-- Scope preview matches actual policy decisions.
-- Scope engine has no network side effects.
-
-## Milestone 4 — Safe HTTP execution foundation
+## Milestone 3 — Safe HTTP execution foundation
 
 Deliverables:
 - Shared HTTPX execution service.
@@ -92,7 +74,7 @@ Acceptance:
 
 This milestone has a mandatory security review gate.
 
-## Milestone 5 — Credential manager
+## Milestone 4 — Credential manager
 
 Deliverables:
 - Interactive auth profile creation/update/deletion.
@@ -108,7 +90,7 @@ Acceptance:
 - No secrets in terminal, logs, exception output, or DB plaintext fields.
 - Linux permissions and symlink behavior tested.
 
-## Milestone 6 — Endpoint inventory and OpenAPI import
+## Milestone 5 — Endpoint inventory and OpenAPI import
 
 Deliverables:
 - Canonical endpoint domain model.
@@ -125,7 +107,7 @@ Acceptance:
 - Imported server URLs do not expand target scope.
 - Inventory filters and JSON export work.
 
-## Milestone 7 — Discovery adapters
+## Milestone 6 — Discovery adapters
 
 Implement in bounded sub-milestones:
 - Public metadata/robots/sitemap adapter.
@@ -142,7 +124,7 @@ Acceptance:
 
 Do not claim complete API discovery.
 
-## Milestone 8 — Assessment framework and scan persistence
+## Milestone 7 — Assessment framework and scan persistence
 
 Deliverables:
 - Assessment module interface and registry.
@@ -160,7 +142,7 @@ Acceptance:
 - Scope/authorization changes require revalidation.
 - Cancellation and process interruption tests pass.
 
-## Milestone 9 — Initial assessment modules
+## Milestone 8 — Initial assessment modules
 
 Implement one module at a time behind the stable module contract:
 1. HTTP methods and basic security misconfiguration.
@@ -176,7 +158,7 @@ Acceptance:
 - Probe safety and request budgets are tested.
 - Prerequisite failures are reported as skipped/inconclusive, not false passes.
 
-## Milestone 10 — Findings, observations, and evidence
+## Milestone 9 — Findings, observations, and evidence
 
 Deliverables:
 - Finding fingerprint versioning.
@@ -193,7 +175,7 @@ Acceptance:
 - Hash verification works.
 - Deleting one scan preserves evidence referenced elsewhere.
 
-## Milestone 11 — Reporting and comparisons
+## Milestone 10 — Reporting and comparisons
 
 Deliverables:
 - HTML report templates.
@@ -208,7 +190,7 @@ Acceptance:
 - Combined report does not claim absence proves remediation.
 - JSON schema tests and golden report tests pass.
 
-## Milestone 12 — Hardening, packaging, and release candidate
+## Milestone 11 — Hardening, packaging, and release candidate
 
 Deliverables:
 - Linux installation instructions.

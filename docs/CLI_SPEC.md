@@ -35,7 +35,7 @@ apimap
 │   ├── list
 │   ├── show
 │   ├── edit
-│   ├── scope
+│   ├── scope (show, add, remove, enable, disable, preview)
 │   ├── archive
 │   └── delete
 ├── auth
@@ -108,8 +108,8 @@ Avoid ambiguous `--profile`. Use:
 Project selection:
 - Explicit `--project` takes precedence.
 - Otherwise use current workspace default if configured.
-- Interactive commands may prompt if no project is selected.
-- Non-interactive commands must return a clear actionable error.
+- Without a saved selection, target commands direct the user to `project use` or `--project`.
+- The saved project must be active. Supply an archived project's slug or UUID explicitly to inspect its targets and rules.
 
 ## 4. Initialization and health
 
@@ -141,29 +141,31 @@ Backup must include coordinated database/evidence/config/key recovery material a
 
 ## 6. Projects
 
-- `apimap project create`
-- `apimap project list`
-- `apimap project show NAME_OR_ID`
-- `apimap project use NAME_OR_ID`
-- `apimap project archive NAME_OR_ID`
-- `apimap project delete NAME_OR_ID`
+- `apimap project create [--name NAME] [--slug SLUG] [--description TEXT]`
+- `apimap project list [--status active|archived]`
+- `apimap project show SLUG_OR_UUID`
+- `apimap project use SLUG_OR_UUID`
+- `apimap project archive SLUG_OR_UUID`
+- `apimap project delete SLUG_OR_UUID [--confirm UUID]`
 
-Creation is interactive by default. Permanent deletion requires confirmation and an impact summary.
+Creation prompts for a missing name in a terminal. `project use` saves an active UUID in the workspace. Archiving preserves targets and their rules. Permanent deletion shows the project name, dependent counts, and UUID. Type that UUID at the terminal prompt or supply it with `--confirm UUID`.
 
 ## 7. Targets and scope
 
-- `apimap target add --url URL [--name NAME] [--include-subdomains]`
-- `apimap target list`
+- `apimap target add --url URL [--name NAME] [--description TEXT] [--include-subdomains]`
+- `apimap [--project PROJECT] target list [--status active|archived]`
 - `apimap target show TARGET`
-- `apimap target edit TARGET`
+- `apimap target edit TARGET [--name NAME] [--url URL] [--description TEXT] [--include-subdomains|--no-include-subdomains] [--yes]`
 - `apimap target scope show TARGET`
-- `apimap target scope add TARGET`
-- `apimap target scope remove TARGET`
-- `apimap target scope preview TARGET`
+- `apimap target scope add TARGET --allow-host|--exclude-host|--allow-path|--exclude-path PATTERN`
+- `apimap target scope remove TARGET RULE_UUID`
+- `apimap target scope enable TARGET RULE_UUID`
+- `apimap target scope disable TARGET RULE_UUID`
+- `apimap target scope preview TARGET --url URL [--url URL]`
 - `apimap target archive TARGET`
-- `apimap target delete TARGET`
+- `apimap target delete TARGET [--confirm UUID]`
 
-Scope rules are edited interactively by default. Subdomains are excluded unless explicitly included. Scope preview shows effective allow/deny rules.
+Targets resolve by name or UUID within the selected project. Subdomains are excluded by default. Editing a root URL or changing subdomain inclusion shows the proposed changes and requires a terminal confirmation or `--yes`. Scope rule commands take explicit options and rule UUIDs. Preview prints policy reasons and exits with `4` if any candidate is denied. Target deletion requires the target UUID and displays the effect on its rules. See [scope management](SCOPE_MANAGEMENT.md).
 
 ## 8. Authentication
 

@@ -70,6 +70,8 @@ Security review gate: verify key-file creation, permissions, symlink handling, r
 
 All outbound requests must pass through one centralized policy engine.
 
+Milestone 2 applies URL policy to supplied strings. Registration, editing, and preview never fetch a target or resolve DNS. They reject malformed HTTP authorities, embedded credentials, and ambiguous path encodings. Scheme and effective port must match the registered root. Additional hosts and subdomains still pass the path policy. Exclusions always take precedence. DNS and IP policy, SSRF protection, redirects, and connection-time enforcement remain transport requirements. The configured PostgreSQL connection is independent of target URL evaluation. [Scope guide](SCOPE_MANAGEMENT.md)
+
 Scope model:
 - Allowed hostnames.
 - Explicit subdomain inclusion.
@@ -169,6 +171,8 @@ Regex-based secret detection is imperfect. Document this limitation and allow us
 - Use restrictive deletion behavior for history.
 - Avoid leaking one target's auth profile into another target's scan context.
 
+- Validate a saved project UUID against the current database before use. It must identify an active project. Explicit `--project` can select archived data for inspection. Archived projects and targets block scope changes and produce denied scope decisions.
+
 ## 9. Logging and audit
 
 - Structured logs.
@@ -177,6 +181,8 @@ Regex-based secret detection is imperfect. Document this limitation and allow us
 - Audit target scope changes, auth-profile lifecycle, approvals, scan lifecycle, and finding updates.
 - Audit actor is local process/user metadata, not strong non-repudiation.
 - Audit records must not contain secrets.
+
+Catalog audit events record action names, resource UUIDs, a local UID, and timestamps. URLs, rule patterns, names, descriptions, and configuration values stay out of the event payload. Preview omits query contents from terminal output. Permanent deletion preserves audit events and requires the exact reviewed resource UUID.
 
 ## 10. Security testing requirements
 
