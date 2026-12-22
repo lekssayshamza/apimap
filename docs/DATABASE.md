@@ -27,9 +27,12 @@ Display names may repeat. The slug is a lowercase ASCII identifier derived from 
 - `name`, optional `description`
 - `root_url` and `root_hostname`, normalized by the scope URL parser
 - `status` (active/archived), `include_subdomains` (default false)
+- `allow_private_networks BOOLEAN NOT NULL DEFAULT false`, `allow_loopback BOOLEAN NOT NULL DEFAULT false`
 - `created_at`, `updated_at`, `archived_at`
 
 The project foreign key restricts deletion. A target name is unique within its project and compared exactly after trimming and NFC normalization. The `(project_id, id)` unique key supports composite references from scope rules and future dependent tables. An index on `(project_id, status)` supports filtered target lists.
+
+Alembic revision `0004_transport_policy` adds the two network-policy columns to existing targets with restrictive defaults. Confirmed edits commit alongside fixed audit actions `target.private_networks_enabled`, `target.private_networks_disabled`, `target.loopback_enabled`, and `target.loopback_disabled`. Each event has the owning project and target IDs. Transport responses are held in memory for the caller.
 
 ### Target scope rule
 - `id UUID PRIMARY KEY`, `project_id`, `target_id`
@@ -37,7 +40,7 @@ The project foreign key restricts deletion. A target name is unique within its p
 - `pattern` (normalized exact host or path-segment prefix)
 - `enabled`, `created_at`, optional `description`
 
-The composite foreign key points to `targets(project_id, id)` and restricts deletes. A unique constraint on `(project_id, target_id, effect, category, pattern)` catches duplicates, including disabled rules. Opposite effects may share a pattern because exclusions take precedence. IP range policy belongs to a future transport milestone. See the [scope guide](SCOPE_MANAGEMENT.md).
+The composite foreign key points to `targets(project_id, id)` and restricts deletes. A unique constraint on `(project_id, target_id, effect, category, pattern)` catches duplicates, including disabled rules. Opposite effects may share a pattern because exclusions take precedence. Rules apply to URLs. The transport checks resolved IP policy separately. See the [scope guide](SCOPE_MANAGEMENT.md).
 
 ### Discovery
 - `id`

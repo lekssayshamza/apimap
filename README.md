@@ -2,7 +2,7 @@
 
 APIMAP (API Discovery & Security Assessment Framework) is a local-first command-line project for API discovery and security assessment on Linux.
 
-Milestone 3 adds a persistent endpoint inventory, local OpenAPI imports, manual registration, review, and JSON export. Automated discovery, HTTP execution, and security assessment remain planned.
+APIMAP provides a persistent endpoint inventory with local OpenAPI imports, manual registration, review, and JSON export. Milestone 4 adds a standalone HTTP transport for explicit, scope-checked GET requests. Automated discovery and security assessment remain planned.
 
 ## Development installation
 
@@ -65,6 +65,18 @@ apimap endpoint export --target production-api --format json
 ```
 
 Imports read a local OpenAPI 3.0 or 3.1 JSON/YAML file and preserve provenance when endpoints deduplicate. Imported routes begin pending. Manual registration and approval check current scope without contacting the target. See the [inventory guide](docs/ENDPOINT_INVENTORY.md) for path templates, references, metadata reconciliation, and review.
+
+## HTTP transport
+
+`apimap target show TARGET` displays the target's private-network and loopback policy. Both are disabled by default. For a target explicitly authorized to reach a lab service, review the proposed changes before enabling either exception.
+
+```sh
+apimap db upgrade
+apimap target edit local-lab --allow-loopback
+apimap target show local-lab
+```
+
+These commands only manage stored policy. The [transport guide](docs/HTTP_TRANSPORT.md) describes the Python interface, connection validation, resource limits, and limitations.
 
 ## Configuration
 

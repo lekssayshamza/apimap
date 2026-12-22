@@ -21,6 +21,8 @@ A project has a stable slug and an internal UUID. Target names are unique within
 
 Subdomain inclusion starts disabled. Set `--include-subdomains` at registration or edit the target. A root URL or subdomain setting change requires explicit confirmation.
 
+Target inspection also displays the private-network and loopback exceptions. These affect the transport's IP checks after URL authorization. Scope preview continues to evaluate URLs offline. [Transport guide](HTTP_TRANSPORT.md)
+
 ```sh
 apimap target edit production-api --include-subdomains --yes
 apimap target edit production-api --no-include-subdomains --yes

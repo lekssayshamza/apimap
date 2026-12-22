@@ -74,6 +74,8 @@ class TargetRow(Lifecycle, CatalogBase):
     root_hostname: Mapped[str] = mapped_column(String(253))
     description: Mapped[str | None] = mapped_column(String(2000))
     include_subdomains: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    allow_private_networks: Mapped[bool] = mapped_column(Boolean, server_default=false())
+    allow_loopback: Mapped[bool] = mapped_column(Boolean, server_default=false())
 
 
 class ScopeRuleRow(CatalogBase):

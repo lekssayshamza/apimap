@@ -70,7 +70,7 @@ Security review gate: verify key-file creation, permissions, symlink handling, r
 
 All outbound requests must pass through one centralized policy engine.
 
-Milestone 2 applies URL policy to supplied strings. Registration, editing, and preview never fetch a target or resolve DNS. They reject malformed HTTP authorities, embedded credentials, and ambiguous path encodings. Scheme and effective port must match the registered root. Additional hosts and subdomains still pass the path policy. Exclusions always take precedence. DNS and IP policy, SSRF protection, redirects, and connection-time enforcement remain transport requirements. The configured PostgreSQL connection is independent of target URL evaluation. [Scope guide](SCOPE_MANAGEMENT.md)
+Registration, editing, and preview apply the offline URL policy. They reject malformed HTTP authorities, embedded credentials, and ambiguous path encodings. Scheme and effective port must match the registered root. Additional hosts and subdomains still pass the path policy. Exclusions always take precedence. The transport applies the same evaluator before every connection, then separately checks destination addresses. The configured PostgreSQL connection is independent of target URL evaluation. [Scope guide](SCOPE_MANAGEMENT.md)
 
 Scope model:
 - Allowed hostnames.
@@ -78,7 +78,7 @@ Scope model:
 - Excluded hostnames.
 - Allowed/excluded paths.
 - Allowed schemes.
-- Optional explicitly authorized private IP ranges.
+- Separate per-target exceptions for RFC 1918 and IPv6 ULA destinations, and for loopback.
 
 Rules:
 - Subdomains are excluded by default.
@@ -100,16 +100,16 @@ Rules:
 - Test IPv4, IPv6, mixed DNS answers, CNAME chains, and changes between resolution and connection.
 - Never claim SSRF/DNS-rebinding protection based only on a preflight `getaddrinfo` check.
 
-Implementation gate: document how HTTPX/httpcore transport integration guarantees the connected peer IP is within policy before sending the HTTP request.
+The aiohttp connector consumes the numeric addresses returned by APIMAP's resolver directly. The resolver rejects a mixed answer set when any address is prohibited. IP literal URLs take a separate validation path because aiohttp skips DNS for literals. Connection reuse and connector DNS caching are disabled. The hostname stays on the request for TLS. DNS rebinding tests observe the actual destination on a controlled server and check that a subsequent prohibited result set prevents connection. [Transport guide](HTTP_TRANSPORT.md) · [ADR 0005](adr/0005-http-transport.md)
 
 Milestone 3 uses the offline scope policy for manual registrations and approvals. A route template is approvable only when its fixed prefix is covered and no possible parameter expansion overlaps an exclusion. Imports may add pending rows outside scope for review. Current scope and lifecycle are checked in the same transaction as an approval. A past approval confers no transport authorization. [Inventory guide](ENDPOINT_INVENTORY.md)
 
 ## 5. HTTP execution safety
 
-One shared HTTP execution service is used by discovery and assessment.
+Milestone 4 provides an internal service for explicit GET requests. It follows each accepted redirect through fresh target policy and address validation. TLS verification and hostname checks remain enabled. The service uses no proxy, authentication, cookie storage, or HTTP retries. Per-instance limits govern concurrency, pacing, and the number of attempts. Response bytes and headers are bounded. The response envelope omits query values and arbitrary headers, and its body is excluded from its representation. [Transport guide](HTTP_TRANSPORT.md)
 
-Controls:
-- TLS certificate verification enabled by default.
+Requirements for future execution workflows:
+- TLS certificate and hostname verification enabled.
 - Explicit connect/read/write/pool timeouts.
 - Bounded response sizes and request bodies.
 - Bounded concurrency.

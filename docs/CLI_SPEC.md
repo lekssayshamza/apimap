@@ -154,6 +154,7 @@ Creation prompts for a missing name in a terminal. `project use` saves an active
 - `apimap [--project PROJECT] target list [--status active|archived]`
 - `apimap target show TARGET`
 - `apimap target edit TARGET [--name NAME] [--url URL] [--description TEXT] [--include-subdomains|--no-include-subdomains] [--yes]`
+- `apimap target edit TARGET [--allow-private-networks|--no-allow-private-networks] [--allow-loopback|--no-allow-loopback] [--yes]`
 - `apimap target scope show TARGET`
 - `apimap target scope add TARGET --allow-host|--exclude-host|--allow-path|--exclude-path PATTERN`
 - `apimap target scope remove TARGET RULE_UUID`
@@ -164,6 +165,8 @@ Creation prompts for a missing name in a terminal. `project use` saves an active
 - `apimap target delete TARGET [--confirm UUID]`
 
 Targets resolve by name or UUID within the selected project. Subdomains are excluded by default. Editing a root URL or changing subdomain inclusion shows the proposed changes and requires a terminal confirmation or `--yes`. Scope rule commands take explicit options and rule UUIDs. Preview prints policy reasons and exits with `4` if any candidate is denied. Target deletion requires the target UUID and displays the effect on its rules. See [scope management](SCOPE_MANAGEMENT.md).
+
+`target show` displays private-network and loopback permissions. Confirm changes to either permission at the terminal prompt or with `--yes`. Both permissions default to false and can be changed only for an active target in an active project. These settings affect the Python transport. The CLI has no HTTP request command. [Transport guide](HTTP_TRANSPORT.md)
 
 ## 8. Authentication
 

@@ -57,6 +57,8 @@ def _target(row: TargetRow) -> Target:
         row.created_at,
         row.updated_at,
         row.archived_at,
+        allow_private_networks=row.allow_private_networks,
+        allow_loopback=row.allow_loopback,
     )
 
 
@@ -206,6 +208,8 @@ class CatalogRepository:
         row.root_hostname = target.root.host
         row.description = target.description
         row.include_subdomains = target.include_subdomains
+        row.allow_private_networks = target.allow_private_networks
+        row.allow_loopback = target.allow_loopback
         row.status = target.status
         row.archived_at = target.archived_at
         row.updated_at = datetime.now(UTC)

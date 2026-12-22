@@ -74,23 +74,15 @@ Acceptance:
 
 [Inventory guide](ENDPOINT_INVENTORY.md) · [Milestone 3 ADR](adr/0004-endpoint-inventory.md)
 
-## Milestone 4 — Safe HTTP execution foundation
+## Milestone 4 — Secure HTTP transport
 
-Deliverables:
-- Shared HTTPX execution service.
-- Timeout, TLS, redirect, size, concurrency, rate, and request-budget controls.
-- Connection-time destination validation design and implementation.
-- Structured request/response metadata.
-- Cancellation.
+Implemented:
+- Standalone aiohttp transport for explicit GET requests with per-hop scope checks and connector-level destination validation.
+- Restrictive, audited private-network and loopback target settings.
+- Manual redirects, strict TLS, request and response limits, cancellation, and structured results.
+- Controlled loopback HTTP and HTTPS tests exercising actual connections, address changes, and policy enforcement.
 
-Acceptance:
-- Every outbound request passes policy enforcement.
-- Redirects are revalidated per hop.
-- Credentials are not forwarded across origins by default.
-- DNS/IP security regression tests pass.
-- No discovery or assessment code can bypass the service.
-
-This milestone has a mandatory security review gate.
+Discovery and assessment retain their own implementation and security review gates. [Transport guide](HTTP_TRANSPORT.md) · [Milestone 4 ADR](adr/0005-http-transport.md)
 
 ## Milestone 5 — Credential manager
 

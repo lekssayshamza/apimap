@@ -10,6 +10,7 @@ from apimap.domain.catalog import (
     Project,
     Status,
     Target,
+    TargetContext,
     project_slug,
     validate_description,
     validate_name,
@@ -57,6 +58,8 @@ class TargetChanges:
     url: str | None = None
     description: str | None = None
     include_subdomains: bool | None = None
+    allow_private_networks: bool | None = None
+    allow_loopback: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,8 @@ class TargetEdit:
         return (
             self.before.root != self.after.root
             or self.before.include_subdomains != self.after.include_subdomains
+            or self.before.allow_private_networks != self.after.allow_private_networks
+            or self.before.allow_loopback != self.after.allow_loopback
         )
 
 
@@ -208,11 +213,18 @@ class Catalog(CatalogSelection):
             project = await self._project(repository)
             return project, await repository.targets(project.id, status)
 
-    async def target_scope(self, identifier: str) -> TargetScope:
+    async def target_scope(self, identifier: str | UUID) -> TargetScope:
         async with catalog_transaction(self._options) as repository:
             project = await self._project(repository)
             target = await self._target(repository, project, identifier)
             return TargetScope(target, project.status, await repository.rules(target))
+
+    async def transport_scope(self, context: TargetContext) -> TargetScope:
+        """Load a fresh policy for a target owned by the selected project."""
+        scope = await self.target_scope(context.target_id)
+        if scope.target.project_id != context.project_id:
+            raise InputError("The target does not belong to the requested project.")
+        return scope
 
     async def preview_scope(self, identifier: str, urls: list[str]) -> list[ScopeDecision]:
         scope = await self.target_scope(identifier)
@@ -237,6 +249,12 @@ class Catalog(CatalogSelection):
                 include_subdomains=target.include_subdomains
                 if changes.include_subdomains is None
                 else changes.include_subdomains,
+                allow_private_networks=target.allow_private_networks
+                if changes.allow_private_networks is None
+                else changes.allow_private_networks,
+                allow_loopback=target.allow_loopback
+                if changes.allow_loopback is None
+                else changes.allow_loopback,
             )
         except ValueError as error:
             raise InputError(str(error)) from None
@@ -248,9 +266,9 @@ class Catalog(CatalogSelection):
         if edit.changes_scope and not confirm_scope:
             raise InputError("Confirm the proposed scope change before editing this target.")
         async with catalog_transaction(self._options) as repository:
-            project = await self._project(
-                repository, edit.before.project_id, write=True, active=True
-            )
+            project = await self._project(repository, write=True, active=True)
+            if project.id != edit.before.project_id:
+                raise InputError("The target edit belongs to a different project.")
             current = await self._target(repository, project, edit.before.id, active=True)
             if current != edit.before:
                 raise InputError(
@@ -267,6 +285,20 @@ class Catalog(CatalogSelection):
                     "target.subdomains_enabled"
                     if result.include_subdomains
                     else "target.subdomains_disabled"
+                )
+                repository.audit(action, project.id, current.id)
+            if current.allow_private_networks != result.allow_private_networks:
+                action = (
+                    "target.private_networks_enabled"
+                    if result.allow_private_networks
+                    else "target.private_networks_disabled"
+                )
+                repository.audit(action, project.id, current.id)
+            if current.allow_loopback != result.allow_loopback:
+                action = (
+                    "target.loopback_enabled"
+                    if result.allow_loopback
+                    else "target.loopback_disabled"
                 )
                 repository.audit(action, project.id, current.id)
             return result

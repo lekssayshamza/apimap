@@ -39,6 +39,14 @@ class Target:
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+    allow_private_networks: bool = False
+    allow_loopback: bool = False
+
+
+@dataclass(frozen=True)
+class TargetContext:
+    project_id: UUID
+    target_id: UUID
 
 
 def identifier_uuid(value: str) -> UUID | None:

@@ -217,6 +217,8 @@ def create_target_cli() -> typer.Typer:
                     ("Status", item.status),
                     ("Project status", scope.project_status),
                     ("Include subdomains", "yes" if item.include_subdomains else "no"),
+                    ("Allow private networks", "yes" if item.allow_private_networks else "no"),
+                    ("Allow loopback", "yes" if item.allow_loopback else "no"),
                     ("Created", timestamp(item.created_at)),
                     ("Updated", timestamp(item.updated_at)),
                     ("Archived", timestamp(item.archived_at)),
@@ -239,15 +241,35 @@ def create_target_cli() -> typer.Typer:
                 help="Enable or disable root-host subdomains.",
             ),
         ] = None,
+        allow_private_networks: Annotated[
+            bool | None,
+            typer.Option(
+                "--allow-private-networks/--no-allow-private-networks",
+                help="Allow or deny RFC 1918 and IPv6 ULA destinations.",
+            ),
+        ] = None,
+        allow_loopback: Annotated[
+            bool | None,
+            typer.Option(
+                "--allow-loopback/--no-allow-loopback",
+                help="Allow or deny loopback destinations independently.",
+            ),
+        ] = None,
         yes: Annotated[bool, typer.Option("--yes", help="Confirm the shown scope change.")] = False,
     ) -> None:
         """Edit target metadata or explicitly confirm a scope change."""
         with catalog_command(context) as (catalog, options):
-            if all(value is None for value in (name, url, description, include_subdomains)):
-                raise InputError("Supply at least one change. See apimap target edit --help.")
-            change = run(
-                catalog.plan_edit(target, TargetChanges(name, url, description, include_subdomains))
+            changes = TargetChanges(
+                name=name,
+                url=url,
+                description=description,
+                include_subdomains=include_subdomains,
+                allow_private_networks=allow_private_networks,
+                allow_loopback=allow_loopback,
             )
+            if changes == TargetChanges():
+                raise InputError("Supply at least one change. See apimap target edit --help.")
+            change = run(catalog.plan_edit(target, changes))
             before, after = change.before, change.after
             if before == after:
                 message(options, "The target already has these settings.")
@@ -261,6 +283,12 @@ def create_target_cli() -> typer.Typer:
                     str(before.include_subdomains),
                     str(after.include_subdomains),
                 ),
+                (
+                    "Allow private networks",
+                    str(before.allow_private_networks),
+                    str(after.allow_private_networks),
+                ),
+                ("Allow loopback", str(before.allow_loopback), str(after.allow_loopback)),
             ]
             show_table(
                 options,

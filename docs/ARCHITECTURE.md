@@ -44,12 +44,12 @@ Contains core concepts and rules:
 - Finding, FindingObservation, EvidenceReference.
 - Report.
 
-Domain objects must not depend on Typer, Rich, HTTPX, SQLAlchemy sessions, or filesystem paths.
+Domain objects must not depend on Typer, Rich, HTTP clients, SQLAlchemy sessions, or filesystem paths.
 
 ### Infrastructure layer
 Implements:
 - SQLAlchemy persistence and repositories.
-- HTTPX transport and safe request execution.
+- aiohttp transport and safe request execution.
 - Scope and destination validation.
 - Credential encryption/key storage.
 - Evidence object storage.
@@ -136,7 +136,7 @@ src/apimap/
 5. Discovery adapters use the shared HTTP execution interface.
 6. Assessment modules use the shared HTTP execution interface and assessment context.
 7. Assessment modules do not import database repositories or SQLAlchemy sessions.
-8. Domain code does not import CLI, HTTPX, SQLAlchemy, Rich, or Typer.
+8. Domain code does not import CLI, HTTP clients, SQLAlchemy, Rich, or Typer.
 9. All network destinations pass through centralized scope enforcement.
 10. Evidence is sanitized before it reaches persistent storage.
 
@@ -206,7 +206,9 @@ A check outcome must include a reason and references to evidence where applicabl
 
 ## 7. HTTP execution service
 
-All outbound requests go through one service that:
+Milestone 4 implements explicit GET in `infrastructure.http_transport.HTTPTransport`. Its caller supplies project and target UUIDs together with one URL. `Catalog.transport_scope` reads a fresh policy snapshot for the workspace-selected project or its explicit override. The transport releases that database transaction before network I/O and has no database or inventory dependency. A pure scope decision and direct-connection IP policy gate each hop. The resolver returns the validated socket addresses to aiohttp while the URL hostname remains available for TLS. See the [transport guide](HTTP_TRANSPORT.md) and [ADR 0005](adr/0005-http-transport.md).
+
+The shared service is the boundary for future execution workflows. Its responsibilities include:
 - Validates URL and scope.
 - Validates redirect destinations.
 - Enforces DNS/IP destination policy at connection time.
@@ -271,7 +273,7 @@ Use local controlled HTTP test servers and isolated PostgreSQL databases. Automa
 - Python: supported stable version selected after compatibility tests on the development environment.
 - Typer and Rich: CLI.
 - Pydantic: input/configuration schemas and serialization.
-- HTTPX: HTTP transport.
+- aiohttp and yarl: resolver-aware HTTP transport and encoded URL construction.
 - asyncio: bounded network concurrency.
 - SQLAlchemy 2.x and Alembic: persistence/migrations.
 - PostgreSQL: structured data.

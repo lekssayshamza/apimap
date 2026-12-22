@@ -17,13 +17,14 @@ This document set translates the agreed APIMAP product direction into an enginee
 - `SECURITY.md` — threat model, credential handling, scope enforcement, HTTP safety, evidence protection, and audit.
 - `CLI_SPEC.md` — command hierarchy, options, interaction behavior, output contracts, and exit codes.
 - `IMPLEMENTATION_ROADMAP.md` — implementation milestones and acceptance gates.
+- `HTTP_TRANSPORT.md` — implemented request policy, connection validation, limits, and residual risks.
 
 ## Important engineering caveat
 
 The design discussions established product direction, but several security-sensitive implementation details still require validation before code is considered production-ready. In particular:
 
 1. AES-GCM key protection and recovery must be reviewed for the supported Linux environments.
-2. DNS pinning and connection-time IP validation must be designed against HTTPX/httpcore behavior, not implemented as a preflight DNS check alone.
+2. Connection-time IP validation is implemented through aiohttp's resolver and connector. See [ADR 0005](adr/0005-http-transport.md) for guarantees and review boundaries.
 3. Active-scan authorization must be explicit, auditable, and cannot be reduced to a generic `--yes`.
 4. Finding identity and scan-resume semantics need stable, testable definitions.
 5. The exact OpenAPI versions/features and supported discovery techniques must be bounded for v1.
