@@ -1,0 +1,29 @@
+"""User-facing application errors and their process exit codes."""
+
+from enum import IntEnum
+
+
+class ExitCode(IntEnum):
+    SUCCESS = 0
+    ERROR = 1
+    INVALID_INPUT = 2
+    CANCELLED = 6
+    MISSING_DEPENDENCY = 7
+
+
+class ApimapError(Exception):
+    """An application error with a message safe to print to the user."""
+
+    exit_code = ExitCode.ERROR
+
+
+class ConfigurationError(ApimapError):
+    """The local configuration could not be loaded or validated."""
+
+    exit_code = ExitCode.INVALID_INPUT
+
+
+class DependencyError(ApimapError):
+    """A required runtime dependency is unavailable or incompatible."""
+
+    exit_code = ExitCode.MISSING_DEPENDENCY

@@ -1,0 +1,64 @@
+"""Build the APIMAP command tree and map CLI options to presentation."""
+
+from typing import Annotated
+
+import typer
+
+from apimap.cli.commands.doctor import doctor
+from apimap.cli.output import OutputOptions
+from apimap.infrastructure.installation import installed_distribution
+
+
+def _show_version(options: OutputOptions) -> None:
+    try:
+        release = installed_distribution().version
+        options.console().print(f"APIMAP {release}", soft_wrap=True)
+    except Exception as error:
+        raise options.fail(error) from None
+
+
+def create_app() -> typer.Typer:
+    """Create a fresh command tree for an invocation."""
+    app = typer.Typer(
+        name="apimap",
+        help="APIMAP · API Discovery & Security Assessment Framework",
+        add_completion=False,
+        no_args_is_help=True,
+        context_settings={"help_option_names": ["-h", "--help"]},
+        rich_markup_mode=None,
+        pretty_exceptions_enable=False,
+    )
+
+    @app.callback(invoke_without_command=True)
+    def global_options(
+        context: typer.Context,
+        no_color: Annotated[
+            bool, typer.Option("--no-color", help="Disable terminal colors.")
+        ] = False,
+        verbose: Annotated[
+            bool, typer.Option("--verbose", "-v", help="Show diagnostic detail.")
+        ] = False,
+        quiet: Annotated[
+            bool, typer.Option("--quiet", "-q", help="Suppress successful diagnostics.")
+        ] = False,
+        version: Annotated[
+            bool, typer.Option("--version", "-V", help="Print the installed version.")
+        ] = False,
+    ) -> None:
+        options = OutputOptions(no_color=no_color, verbose=verbose, quiet=quiet)
+        if version:
+            _show_version(options)
+            raise typer.Exit()
+        if verbose and quiet:
+            raise typer.BadParameter("Choose either --verbose or --quiet.")
+        if context.invoked_subcommand is None:
+            typer.echo(context.get_help())
+        context.obj = options
+
+    @app.command("version")
+    def version_command(context: typer.Context) -> None:
+        """Print the installed APIMAP version."""
+        _show_version(context.find_object(OutputOptions) or OutputOptions())
+
+    app.command(short_help="Run read-only installation and configuration checks.")(doctor)
+    return app

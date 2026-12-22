@@ -1,0 +1,319 @@
+# CLI Specification
+
+## 1. CLI design
+
+- Framework: Typer.
+- Presentation: Rich.
+- Primary platform: Linux, especially Kali Linux and Ubuntu.
+- Support interactive and non-interactive workflows.
+- Support stable JSON output.
+- `--no-color`, `--verbose`, `--quiet`, and `--help` behavior must be consistent.
+- Never place secrets in command-line arguments.
+
+## 2. Command hierarchy
+
+```text
+apimap
+├── init
+├── doctor
+├── version
+├── db
+│   ├── status
+│   ├── start
+│   ├── stop
+│   ├── upgrade
+│   └── backup
+├── project
+│   ├── create
+│   ├── list
+│   ├── show
+│   ├── use
+│   ├── archive
+│   └── delete
+├── target
+│   ├── add
+│   ├── list
+│   ├── show
+│   ├── edit
+│   ├── scope
+│   ├── archive
+│   └── delete
+├── auth
+│   ├── add
+│   ├── list
+│   ├── show
+│   ├── update
+│   ├── test
+│   └── delete
+├── discover
+├── import
+│   └── openapi
+├── endpoints
+│   ├── add
+│   ├── list
+│   ├── show
+│   ├── approve
+│   ├── reject
+│   ├── exclude
+│   ├── include
+│   └── export
+├── profile
+│   ├── list
+│   ├── show
+│   ├── create
+│   ├── copy
+│   ├── edit
+│   └── delete
+├── scan
+│   ├── run
+│   ├── list
+│   ├── show
+│   ├── pause
+│   ├── resume
+│   ├── cancel
+│   └── delete
+├── findings
+│   ├── list
+│   ├── show
+│   ├── update
+│   ├── note
+│   └── export
+├── report
+│   ├── generate
+│   └── list
+└── config
+    ├── show
+    ├── get
+    └── set
+```
+
+`target scope` may be implemented as a subcommand group with `show`, `add`, `remove`, and `preview`.
+
+## 3. Global options
+
+Candidate global options:
+- `--project, -p`
+- `--config`
+- `--no-color`
+- `--verbose, -v`
+- `--quiet, -q`
+- `--format table|json` where applicable
+- `--help, -h`
+- `--version, -V`
+
+Avoid ambiguous `--profile`. Use:
+- `--scan-profile` for assessment profile.
+- `--config-profile` only if named configuration profiles are implemented.
+
+Project selection:
+- Explicit `--project` takes precedence.
+- Otherwise use current workspace default if configured.
+- Interactive commands may prompt if no project is selected.
+- Non-interactive commands must return a clear actionable error.
+
+## 4. Initialization and health
+
+`apimap init`
+- Interactive first-run wizard.
+- Safe to rerun.
+- Never overwrite existing data silently.
+- Checks Python, filesystem, encryption key, PostgreSQL, Docker if managed DB selected, and migrations.
+- Can configure managed Docker PostgreSQL or an existing PostgreSQL server.
+
+`apimap doctor`
+- Read-only diagnostics.
+- Does not silently repair or migrate.
+
+`apimap version`
+- Prints application and relevant schema version.
+
+## 5. Database
+
+- `apimap db status`
+- `apimap db start`
+- `apimap db stop`
+- `apimap db upgrade`
+- `apimap db backup --output PATH`
+
+Start/stop controls only APIMAP-managed Docker PostgreSQL. Never stop an external user-managed database.
+
+Backup must include coordinated database/evidence/config/key recovery material and explain encryption of the backup. Do not silently produce an unprotected archive containing the master key.
+
+## 6. Projects
+
+- `apimap project create`
+- `apimap project list`
+- `apimap project show NAME_OR_ID`
+- `apimap project use NAME_OR_ID`
+- `apimap project archive NAME_OR_ID`
+- `apimap project delete NAME_OR_ID`
+
+Creation is interactive by default. Permanent deletion requires confirmation and an impact summary.
+
+## 7. Targets and scope
+
+- `apimap target add --url URL [--name NAME] [--include-subdomains]`
+- `apimap target list`
+- `apimap target show TARGET`
+- `apimap target edit TARGET`
+- `apimap target scope show TARGET`
+- `apimap target scope add TARGET`
+- `apimap target scope remove TARGET`
+- `apimap target scope preview TARGET`
+- `apimap target archive TARGET`
+- `apimap target delete TARGET`
+
+Scope rules are edited interactively by default. Subdomains are excluded unless explicitly included. Scope preview shows effective allow/deny rules.
+
+## 8. Authentication
+
+- `apimap auth add --target TARGET`
+- `apimap auth list --target TARGET`
+- `apimap auth show PROFILE --target TARGET`
+- `apimap auth update PROFILE --target TARGET`
+- `apimap auth test PROFILE --target TARGET`
+- `apimap auth delete PROFILE --target TARGET`
+
+Use hidden prompts. Never accept secret values as command arguments. `auth test` requires a user-configured safe verification request/endpoint.
+
+## 9. Discovery and import
+
+Discovery:
+- `apimap discover --target TARGET`
+- `--mode passive|standard|extended`
+- `--max-depth N`
+- `--max-pages N`
+- `--concurrency N`
+- `--rate-limit RATE`
+- `--include PATTERN`
+- `--exclude PATTERN`
+- `--auto-approve`
+- `--dry-run`
+
+All limits have conservative defaults and hard safety bounds. Exact defaults are implementation decisions documented in config/help.
+
+OpenAPI:
+- `apimap import openapi FILE --target TARGET`
+- Accept YAML and JSON.
+- Validate and show preview.
+- Never treat imported URLs/servers as automatically in scope.
+
+## 10. Endpoint inventory
+
+- `apimap endpoints add --target TARGET --method METHOD --path PATH`
+- `apimap endpoints list --target TARGET`
+- `apimap endpoints show ENDPOINT`
+- `apimap endpoints approve ENDPOINT`
+- `apimap endpoints reject ENDPOINT`
+- `apimap endpoints exclude ENDPOINT`
+- `apimap endpoints include ENDPOINT`
+- `apimap endpoints export --target TARGET --format json`
+
+Filters:
+- `--method`
+- `--status`
+- `--source`
+- `--path`
+- `--validated`
+- pagination and sorting options.
+
+Active assessment requires approved endpoints. Passive assessment may use validated in-scope endpoints under policy.
+
+## 11. Assessment profiles
+
+- `apimap profile list`
+- `apimap profile show PROFILE`
+- `apimap profile create`
+- `apimap profile copy SOURCE NAME`
+- `apimap profile edit PROFILE`
+- `apimap profile delete PROFILE`
+
+Built-ins: safe, standard, thorough. Built-ins are immutable; copy before editing.
+
+## 12. Scan
+
+- `apimap scan run --target TARGET --scan-profile PROFILE`
+- `--mode passive|active`
+- `--endpoint ENDPOINT` (repeatable)
+- `--module MODULE` (repeatable)
+- `--exclude-module MODULE` (repeatable)
+- `--auth-profile PROFILE` (repeatable)
+- `--concurrency N`
+- `--rate-limit RATE`
+- `--timeout DURATION`
+- `--max-requests N`
+- `--dry-run`
+- `--yes` for ordinary prompts only; never bypasses active authorization.
+
+Active scans display target, effective scope, approved endpoint count, profile/modules, auth profile names, rate, concurrency, and request budget. Require explicit authorization confirmation.
+
+Non-interactive active operation requires a dedicated explicit authorization acknowledgement, not generic `--yes`.
+
+Management:
+- `apimap scan list`
+- `apimap scan show SCAN`
+- `apimap scan pause SCAN`
+- `apimap scan resume SCAN`
+- `apimap scan cancel SCAN`
+- `apimap scan delete SCAN`
+
+Resume revalidates current scope and authorization context.
+
+## 13. Findings and reports
+
+Findings:
+- `apimap findings list`
+- `apimap findings show FINDING`
+- `apimap findings update FINDING --status STATUS`
+- `apimap findings note FINDING`
+- `apimap findings export --format json`
+
+Reports:
+- `apimap report generate --scan SCAN --format html|json`
+- `apimap report generate --target TARGET --scans ID1,ID2 --format html|json`
+- `apimap report list`
+
+Redaction is always enabled for credentials and known secrets. `--include-evidence` includes only sanitized evidence.
+
+## 14. Configuration
+
+- `apimap config show`
+- `apimap config get KEY`
+- `apimap config set KEY VALUE`
+
+Precedence: CLI > target > project > global > built-in defaults. Secret material is managed only through `auth`.
+
+## 15. Output contract
+
+- Human-readable tables by default on terminals.
+- Stable JSON schema for machine-readable output.
+- JSON output must not contain terminal decoration or progress text on stdout.
+- Diagnostics/progress go to stderr when JSON is written to stdout.
+- Large lists support pagination.
+- Errors include a concise explanation and actionable next step.
+- Verbose mode may include diagnostic detail but never secrets.
+
+## 16. Exit codes
+
+- `0`: command completed successfully.
+- `1`: general application error.
+- `2`: invalid arguments or configuration.
+- `3`: database unavailable/database error.
+- `4`: authorization or scope violation.
+- `5`: partial completion.
+- `6`: cancelled.
+- `7`: required dependency unavailable.
+
+A successful scan process may contain findings and still exit 0. Finding policy evaluation is separate from execution success.
+
+## 17. CLI acceptance criteria
+
+- Every command has meaningful `--help`.
+- Global options behave consistently.
+- No secret is required in shell arguments.
+- Interactive and non-interactive behavior is documented.
+- JSON stdout is parseable and stable.
+- `--no-color` works.
+- Keyboard interruption is handled gracefully.
+- Active authorization cannot be bypassed by `--yes`.
+- Out-of-scope actions return exit code 4.

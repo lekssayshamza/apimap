@@ -1,0 +1,210 @@
+# Security Architecture and Threat Model
+
+## 1. Security objectives
+
+APIMAP must:
+1. Avoid sending requests outside explicitly authorized scope.
+2. Avoid unintended destructive or excessive testing.
+3. Protect stored credentials.
+4. Prevent secret leakage through logs, reports, errors, and evidence.
+5. Preserve integrity and traceability of findings/evidence.
+6. Isolate project and target data.
+7. Fail safely when scope, DNS, TLS, or authorization cannot be validated.
+
+## 2. Threat model
+
+Assets:
+- API credentials and session tokens.
+- Target scope and authorization configuration.
+- HTTP request/response evidence.
+- Findings and assessment history.
+- Local database and encryption key.
+- Integrity of reports and evidence.
+
+Threat actors/events:
+- Accidental user misconfiguration.
+- Malicious or compromised target returning hostile content.
+- Redirect to an out-of-scope host.
+- DNS rebinding or resolution changes.
+- SSRF-like access to local/private services.
+- Malicious JavaScript/OpenAPI documents.
+- Database or evidence-file tampering.
+- Local unprivileged user attempting to read secrets.
+- Dependency compromise.
+
+Assumptions:
+- Initial deployment is single-user on a local workstation.
+- A fully compromised local account/root user can generally access APIMAP runtime memory and files; APIMAP does not claim protection against full host compromise.
+- Target authorization is the user's responsibility; APIMAP enforces configured boundaries but cannot independently prove legal authorization.
+
+## 3. Credential management
+
+### User experience
+- `apimap auth add` uses hidden interactive prompts.
+- Never accept secret values as ordinary CLI arguments.
+- Support Bearer token, API key, Basic auth, custom headers, and session cookie in v1.
+- Never print secret values in `auth show`; display masked metadata only.
+
+### Encryption
+- Use a maintained cryptographic library.
+- Use authenticated encryption such as AES-256-GCM.
+- Generate keys and nonces using cryptographically secure randomness.
+- Never implement cryptographic primitives manually.
+- Use a versioned envelope format.
+- Bind encrypted values to profile/target context with authenticated associated data.
+- Reject tampered ciphertext and context mismatch.
+- Decrypt only when required and minimize plaintext lifetime.
+
+### Key storage
+- Generate a local master key during initialization.
+- Store it outside PostgreSQL in a user-owned directory with restrictive permissions.
+- On Linux, restrict directory and file permissions (for example, directory 0700 and key file 0600, subject to platform behavior).
+- Do not silently regenerate a missing key when encrypted credentials exist.
+- Explain that loss of the key makes credentials unrecoverable.
+- Provide a documented encrypted backup/recovery process. A backup must not place the database and key together in an unprotected archive.
+- Consider OS keyring integration later, but do not make it mandatory for v1.
+
+Security review gate: verify key-file creation, permissions, symlink handling, race behavior, backup design, and key rotation before release.
+
+## 4. Scope enforcement
+
+All outbound requests must pass through one centralized policy engine.
+
+Scope model:
+- Allowed hostnames.
+- Explicit subdomain inclusion.
+- Excluded hostnames.
+- Allowed/excluded paths.
+- Allowed schemes.
+- Optional explicitly authorized private IP ranges.
+
+Rules:
+- Subdomains are excluded by default.
+- Host matching uses parsed, canonical hostnames and label boundaries, never naive suffix/prefix matching.
+- Exclusions override inclusions.
+- Normalize internationalized hostnames consistently.
+- Reject ambiguous or malformed URLs.
+- Restrict schemes to HTTP/HTTPS; HTTPS should be the normal default.
+- Validate every redirect destination and path.
+- Do not forward credentials to a different origin unless explicitly and safely configured.
+- Bound redirect count and detect loops.
+
+### DNS and IP protections
+- Block loopback, link-local, multicast, unspecified, and prohibited special-purpose ranges by default.
+- Private/internal ranges require explicit authorization.
+- Validate actual connection destination, not only a preliminary DNS lookup.
+- Prevent DNS rebinding by binding validation to the address used by the connection or using a custom transport/resolver strategy with tested guarantees.
+- Revalidate on new connections and redirects.
+- Test IPv4, IPv6, mixed DNS answers, CNAME chains, and changes between resolution and connection.
+- Never claim SSRF/DNS-rebinding protection based only on a preflight `getaddrinfo` check.
+
+Implementation gate: document how HTTPX/httpcore transport integration guarantees the connected peer IP is within policy before sending the HTTP request.
+
+## 5. HTTP execution safety
+
+One shared HTTP execution service is used by discovery and assessment.
+
+Controls:
+- TLS certificate verification enabled by default.
+- Explicit connect/read/write/pool timeouts.
+- Bounded response sizes and request bodies.
+- Bounded concurrency.
+- Per-target rate limiting.
+- Per-scan request budget.
+- Bounded redirects with per-hop scope validation.
+- Controlled retries only for eligible transient failures and safe operations.
+- No automatic brute force.
+- No unrestricted fuzzing.
+- No destructive requests by default.
+- No uncontrolled request multiplication.
+- Graceful cancellation.
+- Clear distinction between transport errors and security findings.
+
+Do not automatically retry non-idempotent requests. Avoid changing state during discovery.
+
+## 6. Active assessment authorization
+
+- Passive and active modes are distinct.
+- Active mode requires explicit authorization confirmation.
+- Show target, effective scope, approved endpoint count, profile, modules, authentication profiles, rate limit, and request budget before confirmation.
+- Require a deliberate confirmation phrase or equivalent explicit interactive action.
+- `--yes` must not bypass active authorization.
+- Non-interactive automation requires a dedicated explicit authorization acknowledgement, not a generic skip-prompts option.
+- Persist authorization metadata and the exact scope/configuration snapshot.
+- On resume, revalidate current scope and authorization context. If changed or expired according to policy, require reconfirmation.
+- Endpoint approval and target authorization are separate controls.
+- Auto-approval never implies permission for active testing.
+
+## 7. Evidence and redaction
+
+Sanitize before persistence:
+- Authorization headers.
+- Cookies and Set-Cookie.
+- Known API-key headers.
+- Common token/password/secret fields.
+- Configurable sensitive headers and JSON paths.
+- Common secret patterns.
+
+Retain only what is needed to support the finding. Prefer field names, types, and redacted excerpts over actual personal data.
+
+Controls:
+- Redaction enabled by default.
+- No report option may reveal stored authentication credentials.
+- Bounded request/response capture.
+- Content-addressed SHA-256 storage over sanitized bytes.
+- Restrictive filesystem permissions.
+- Safe filenames derived from hashes, never user input.
+- Reference-aware deletion.
+- HTML escaping for all untrusted content.
+- Avoid logging raw response bodies by default.
+
+Regex-based secret detection is imperfect. Document this limitation and allow users to define additional redaction rules.
+
+## 8. Database and project isolation
+
+- Use parameterized SQL through SQLAlchemy.
+- Enforce project/target ownership with foreign keys and composite constraints.
+- Do not trust CLI-supplied project IDs without validating ownership.
+- Use transactions for multi-record updates.
+- Use restrictive deletion behavior for history.
+- Avoid leaking one target's auth profile into another target's scan context.
+
+## 9. Logging and audit
+
+- Structured logs.
+- Central secret-filtering layer.
+- No credential values, raw tokens, or unredacted sensitive bodies in logs.
+- Audit target scope changes, auth-profile lifecycle, approvals, scan lifecycle, and finding updates.
+- Audit actor is local process/user metadata, not strong non-repudiation.
+- Audit records must not contain secrets.
+
+## 10. Security testing requirements
+
+Automated regression tests must cover:
+- Hostname suffix confusion.
+- Userinfo and malformed URL parsing.
+- Redirect to out-of-scope host.
+- Redirect to prohibited IP.
+- IPv4 and IPv6 special ranges.
+- DNS changes/rebinding scenarios.
+- Credential forwarding across origins.
+- TLS verification behavior.
+- Request/response size limits.
+- Request budget and cancellation.
+- Secret leakage to logs, tracebacks, terminal, JSON, HTML, and evidence.
+- AES-GCM tampering and wrong associated data.
+- Missing encryption key behavior.
+- Cross-project and cross-target foreign-key violations.
+- Unauthorized active scan and unapproved endpoint rejection.
+- Scan resume after scope/configuration changes.
+
+Use controlled local test servers only.
+
+## 11. Limitations to state honestly
+
+- APIMAP cannot prove a user has legal authorization.
+- APIMAP cannot guarantee complete API discovery.
+- Redaction cannot guarantee detection of every secret or personal-data format.
+- A local master key does not protect against a fully compromised user account or root.
+- Absence of a finding does not prove an endpoint is secure.
+- A finding marked not observed in a later scan does not by itself prove remediation.
