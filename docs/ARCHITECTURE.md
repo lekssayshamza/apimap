@@ -289,3 +289,13 @@ Pin or constrain dependencies deliberately. Do not blindly select newest version
 Milestone 5 uses discovery.engine and discovery.inspection with domain discovery records and an injected fetch callback. application.discovery adapts the existing HTTPTransport and coordinates short database transactions. Inspectors have no client or persistence dependency.
 
 See the [passive discovery guide](PASSIVE_DISCOVERY.md).
+
+## Authentication profiles
+
+The authentication application service resolves ownership and lifecycle through the
+catalog, validates inventory approval, and calls the explicit authenticated GET path.
+Profile metadata and encrypted credential records use separate tables and the existing
+invocation-scoped transactions. The infrastructure credential module owns key I/O and
+AES-GCM operations. The authentication domain validates data before encryption and after
+decryption. The CLI owns masked input and status presentation.
+See the [authentication guide](AUTHENTICATION.md).

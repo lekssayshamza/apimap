@@ -39,32 +39,19 @@ Assumptions:
 
 ## 3. Credential management
 
-### User experience
-- `apimap auth add` uses hidden interactive prompts.
-- Never accept secret values as ordinary CLI arguments.
-- Support Bearer token, API key, Basic auth, custom headers, and session cookie in v1.
-- Never print secret values in `auth show`; display masked metadata only.
+Masked terminal prompts collect secrets for Bearer, API key, Basic, custom header,
+and session cookie profiles. PostgreSQL stores ciphertext encrypted with AES-256-GCM.
+Associated data binds the format version, project, target, profile, and authentication
+method. The workspace key is separate from PostgreSQL in a regular mode-0600 file
+under the owner-only configuration directory. Lost keys make existing credentials
+unrecoverable. Separation protects against database-only disclosure. It does not protect
+against compromise of the user's process or OS account.
 
-### Encryption
-- Use a maintained cryptographic library.
-- Use authenticated encryption such as AES-256-GCM.
-- Generate keys and nonces using cryptographically secure randomness.
-- Never implement cryptographic primitives manually.
-- Use a versioned envelope format.
-- Bind encrypted values to profile/target context with authenticated associated data.
-- Reject tampered ciphertext and context mismatch.
-- Decrypt only when required and minimize plaintext lifetime.
-
-### Key storage
-- Generate a local master key during initialization.
-- Store it outside PostgreSQL in a user-owned directory with restrictive permissions.
-- On Linux, restrict directory and file permissions (for example, directory 0700 and key file 0600, subject to platform behavior).
-- Do not silently regenerate a missing key when encrypted credentials exist.
-- Explain that loss of the key makes credentials unrecoverable.
-- Provide a documented encrypted backup/recovery process. A backup must not place the database and key together in an unprotected archive.
-- Consider OS keyring integration later, but do not make it mandatory for v1.
-
-Security review gate: verify key-file creation, permissions, symlink handling, race behavior, backup design, and key rotation before release.
+An explicitly authorized GET test selects a single profile and approved endpoint.
+The shared transport rechecks scope and denies cross-origin authenticated redirects.
+Requests use HTTPS outside literal loopback. Audit and CLI output carry metadata only.
+Key rotation, backup and restore tooling, OAuth2, and authenticated vulnerability scanning
+are deferred. [Authentication guide](AUTHENTICATION.md)
 
 ## 4. Scope enforcement
 

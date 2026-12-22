@@ -4,9 +4,11 @@ import asyncio
 import re
 import socket
 import ssl
+from base64 import b64encode
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from ipaddress import IPv6Address, ip_address
 from math import isfinite
 from time import monotonic
 from urllib.parse import urljoin, urlsplit
@@ -15,6 +17,7 @@ import aiohttp
 from aiohttp.abc import AbstractResolver, ResolveResult
 from yarl import URL
 
+from apimap.domain.authentication import AuthMethod, Credentials
 from apimap.domain.catalog import Target, TargetContext
 from apimap.domain.scope import TargetScope, evaluate_scope
 from apimap.domain.urls import InvalidURL, NormalizedURL, parse_url, unsafe_text
@@ -76,6 +79,8 @@ class TransportError(StrEnum):
     INVALID_REDIRECT = "The response has an invalid redirect location."
     REDIRECT_LOOP = "A redirect revisited a previously requested URL."
     REDIRECT_LIMIT = "The redirect limit is exhausted."
+    AUTH_REDIRECT = "Authenticated redirects must stay on the original origin."
+    AUTH_TLS_REQUIRED = "Authenticated requests require HTTPS except on literal loopback."
     DOWNGRADE = "Redirecting from HTTPS to HTTP is prohibited."
 
 
@@ -95,6 +100,38 @@ class TransportResponse:
     redirects: tuple[Redirect, ...]
     duration: float
     error: TransportError | None
+
+
+@dataclass(frozen=True)
+class AuthenticationResponse:
+    status: int | None
+    error: TransportError | None
+
+
+def _credential_headers(credentials: Credentials) -> tuple[tuple[str, str], ...]:
+    match credentials.method:
+        case AuthMethod.BEARER:
+            return (("Authorization", "Bearer " + credentials.fields[0][1]),)
+        case AuthMethod.BASIC:
+            username, password = (value for _, value in credentials.fields)
+            value = b64encode(f"{username}:{password}".encode()).decode("ascii")
+            return (("Authorization", "Basic " + value),)
+        case AuthMethod.COOKIE:
+            name, value = credentials.fields[0]
+            return (("Cookie", f"{name}={value}"),)
+        case _:
+            return credentials.fields
+
+
+def _can_send_credentials(url: NormalizedURL) -> bool:
+    if url.scheme == "https":
+        return True
+    if not url.is_ip:
+        return False
+    address = ip_address(url.host)
+    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback
 
 
 class _Failure(Exception):
@@ -276,7 +313,9 @@ class HTTPTransport:
             self._next_request[url.host] = now + self._limits.min_host_interval
             return target
 
-    async def _exchange(self, url: NormalizedURL, target: Target) -> _Hop:
+    async def _exchange(
+        self, url: NormalizedURL, target: Target, headers: tuple[tuple[str, str], ...]
+    ) -> _Hop:
         if url.is_ip:
             # aiohttp bypasses its resolver for literals. Validate this exact numeric URL.
             _allowed_address(url.host, target)
@@ -318,12 +357,26 @@ class HTTPTransport:
                 max_field_size=limits.max_header_bytes,
                 max_headers=limits.max_headers,
             ) as session,
-            session.get(URL(url.text, encoded=True), allow_redirects=False) as response,
+            session.get(
+                URL(url.text, encoded=True), allow_redirects=False, headers=headers
+            ) as response,
         ):
             return await _read_response(response, limits.max_response_bytes)
 
     async def get(self, context: TargetContext, url: str) -> TransportResponse:
         """Fetch one explicit URL and permitted redirects, with query-free diagnostics."""
+        return await self._get(context, url)
+
+    async def get_authenticated(
+        self, context: TargetContext, url: str, credentials: Credentials
+    ) -> AuthenticationResponse:
+        """Perform one explicitly authenticated GET and return only its status and safe error."""
+        response = await self._get(context, url, credentials=credentials)
+        return AuthenticationResponse(response.status, response.error)
+
+    async def _get(
+        self, context: TargetContext, url: str, *, credentials: Credentials | None = None
+    ) -> TransportResponse:
         started = monotonic()
         final_url = None
         hop = None
@@ -331,13 +384,16 @@ class HTTPTransport:
         error = None
         try:
             candidate = parse_url(url)
+            if credentials is not None and not _can_send_credentials(candidate):
+                raise _Failure(TransportError.AUTH_TLS_REQUIRED)
+            headers = _credential_headers(credentials) if credentials is not None else ()
             seen = {candidate.text}
             async with asyncio.timeout(self._limits.total_timeout), self._slots:
                 while True:
                     final_url = candidate.origin + candidate.path
                     hop = None
                     target = await self._authorize(context, candidate)
-                    hop = await self._exchange(candidate, target)
+                    hop = await self._exchange(candidate, target, headers)
                     if hop.location is None:
                         error = hop.error
                         break
@@ -350,6 +406,8 @@ class HTTPTransport:
                         raise _Failure(TransportError.INVALID_REDIRECT) from None
                     if candidate.scheme == "https" and next_url.scheme != "https":
                         raise _Failure(TransportError.DOWNGRADE)
+                    if credentials is not None and next_url.origin != candidate.origin:
+                        raise _Failure(TransportError.AUTH_REDIRECT)
                     if next_url.text in seen:
                         raise _Failure(TransportError.REDIRECT_LOOP)
                     seen.add(next_url.text)

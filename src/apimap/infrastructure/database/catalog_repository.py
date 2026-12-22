@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apimap.domain.catalog import Project, Status, Target, identifier_uuid
 from apimap.domain.scope import Category, Effect, ScopeRule, normalize_pattern
 from apimap.domain.urls import InvalidURL, NormalizedURL, parse_url
+from apimap.infrastructure.database.auth_models import CredentialRow, ProfileRow
 from apimap.infrastructure.database.catalog_models import (
     AuditEventRow,
     ProjectRow,
@@ -281,7 +282,7 @@ class CatalogRepository:
 
     async def dependent_counts(
         self, project_id: UUID, target_id: UUID | None
-    ) -> tuple[int, int, int, int, int, int]:
+    ) -> tuple[int, int, int, int, int, int, int, int]:
         targets = (
             select(func.count()).select_from(TargetRow).where(TargetRow.project_id == project_id)
         )
@@ -311,19 +312,21 @@ class CatalogRepository:
         target_count, rule_count, endpoint_count, source_count = (
             await self._session.execute(query)
         ).one()
-        discovery_counts = []
-        for model in (DiscoveryRunRow, DiscoveryCandidateRow):
+        dependent_counts = []
+        for model in (DiscoveryRunRow, DiscoveryCandidateRow, ProfileRow, CredentialRow):
             query = select(func.count()).select_from(model).where(model.project_id == project_id)
             if target_id is not None:
                 query = query.where(model.target_id == target_id)
-            discovery_counts.append((await self._session.scalar(query)) or 0)
+            dependent_counts.append((await self._session.scalar(query)) or 0)
         return (
             target_count,
             rule_count,
             endpoint_count,
             source_count,
-            discovery_counts[0],
-            discovery_counts[1],
+            dependent_counts[0],
+            dependent_counts[1],
+            dependent_counts[2],
+            dependent_counts[3],
         )
 
     async def delete(self, project_id: UUID, target_id: UUID | None) -> None:
@@ -351,6 +354,7 @@ class CatalogRepository:
         rule_id: UUID | None = None,
         *,
         endpoint_id: UUID | None = None,
+        profile_id: UUID | None = None,
     ) -> None:
         self._session.add(
             AuditEventRow(
@@ -359,6 +363,7 @@ class CatalogRepository:
                 target_id=target_id,
                 rule_id=rule_id,
                 endpoint_id=endpoint_id,
+                profile_id=profile_id,
                 action=action,
                 actor_uid=os.getuid(),
             )

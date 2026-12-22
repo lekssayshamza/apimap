@@ -79,6 +79,8 @@ def confirm_deletion(options: OutputOptions, plan: Deletion, confirmation: str |
         ("Endpoint sources to delete", str(plan.source_count)),
         ("Discovery runs to delete", str(plan.discovery_count)),
         ("Discovery candidates to delete", str(plan.candidate_count)),
+        ("Authentication profiles to delete", str(plan.profile_count)),
+        ("Encrypted credentials to delete", str(plan.credential_count)),
         ("Audit events", "Retained"),
     ]
     show_table(options, "Permanent deletion", ("Item", "Impact"), details, always=True)

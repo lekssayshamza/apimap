@@ -94,7 +94,7 @@ def test_head_and_repeat_upgrade(postgres_url: URL) -> None:
     assert initial.migration.current == ()
     result = run(upgrade_database(options))
     assert result.migration is not None and not result.migration.pending
-    assert result.migration.current == ("0005_discovery",)
+    assert result.migration.current == ("0006_authentication",)
     assert run(upgrade_database(options)) == result
     with _connect(postgres_url) as connection:
         tables = connection.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
@@ -108,6 +108,8 @@ def test_head_and_repeat_upgrade(postgres_url: URL) -> None:
             "endpoint_sources",
             "discovery_runs",
             "discovery_candidates",
+            "auth_profiles",
+            "encrypted_credentials",
         }
 
 
@@ -138,13 +140,13 @@ def test_external_cli_init_and_doctor_are_safe(postgres_url: URL, tmp_path: Path
     initialized = run_cli("init", "--non-interactive", "--yes")
     assert initialized.returncode == 0, initialized.stderr
     assert paths.config_file.stat().st_ino == config.st_ino
-    assert _revision(postgres_url) == "0005_discovery"
+    assert _revision(postgres_url) == "0006_authentication"
     status = run_cli("db", "status")
     assert status.returncode == 0, status.stderr
-    assert "0005_discovery" in status.stdout
+    assert "0006_authentication" in status.stdout
     result = run_cli("db", "upgrade")
     assert result.returncode == 0, result.stderr
-    assert "0005_discovery" in result.stdout
+    assert "0006_authentication" in result.stdout
 
 
 def test_unknown_revision_preserves_connectivity_and_refuses_upgrade(postgres_url: URL) -> None:
@@ -193,4 +195,4 @@ def test_interactive_init_hides_url_and_requires_migration_confirmation(
     assert url in config.read_text()
     applied = run_cli("init", "--non-interactive", "--yes")
     assert applied.returncode == 0, applied.stderr
-    assert _revision(postgres_url) == "0005_discovery"
+    assert _revision(postgres_url) == "0006_authentication"

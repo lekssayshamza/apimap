@@ -807,3 +807,77 @@ def test_cancellation_releases_the_concurrency_slot() -> None:
                 release.set()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("method", "fields", "expected"),
+    [
+        ("bearer", (("token", "abc-def="),), ("Authorization", "Bearer abc-def=")),
+        ("api-key", (("X-API-Key", "secret"),), ("X-API-Key", "secret")),
+        (
+            "basic",
+            (("username", "user"), ("password", "pass")),
+            ("Authorization", "Basic dXNlcjpwYXNz"),
+        ),
+        ("headers", (("X-User", "user"), ("X-Password", "pass")), ("X-Password", "pass")),
+        ("cookie", (("sid", "secret"),), ("Cookie", "sid=secret")),
+    ],
+)
+def test_explicit_authentication_headers_only(
+    method: str, fields: tuple[tuple[str, str], ...], expected: tuple[str, str]
+) -> None:
+    from apimap.domain.authentication import AuthMethod, Credentials
+
+    async def exercise() -> None:
+        hits = []
+
+        async def handle(request: web.Request) -> web.Response:
+            hits.append(request.headers.get(expected[0]))
+            if method == "headers" and hits[-1] is not None:
+                assert request.headers["X-User"] == "user"
+            return web.Response(text="private body", headers={"X-Secret": "private header"})
+
+        async with server(handle) as port:
+            root = f"http://127.0.0.1:{port}/"
+            context, scope = scope_at(root, loopback=True)
+            client = transport(scope)
+            result = await client.get_authenticated(
+                context, root, Credentials(AuthMethod(method), fields)
+            )
+            assert result.status == 200 and result.error is None
+            assert "private" not in repr(result)
+            ordinary = await client.get(context, root)
+            assert ordinary.status == 200
+            assert hits == [expected[1], None]
+
+    asyncio.run(exercise())
+
+
+def test_authenticated_redirect_rejects_other_origin_and_cleartext_dns_name() -> None:
+    from apimap.domain.authentication import AuthMethod, Credentials
+
+    async def exercise() -> None:
+        hits = []
+        credentials = Credentials(AuthMethod.BEARER, (("token", "fixture"),))
+
+        async def destination(request: web.Request) -> web.Response:
+            hits.append(request.path)
+            return web.Response()
+
+        async with server(destination) as dest_port:
+
+            async def origin(request: web.Request) -> web.Response:
+                assert request.headers["Authorization"] == "Bearer fixture"
+                raise web.HTTPFound(f"http://127.0.0.1:{dest_port}/other")
+
+            async with server(origin) as port:
+                url = f"http://127.0.0.1:{port}/"
+                context, scope = scope_at(url, loopback=True)
+                result = await transport(scope).get_authenticated(context, url, credentials)
+                assert result.error is TransportError.AUTH_REDIRECT and not hits
+                dns_url = f"http://local.example.test:{port}/"
+                context, scope = scope_at(dns_url, loopback=True)
+                blocked = await transport(scope).get_authenticated(context, dns_url, credentials)
+                assert blocked.error is TransportError.AUTH_TLS_REQUIRED
+
+    asyncio.run(exercise())

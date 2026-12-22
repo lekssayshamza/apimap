@@ -92,31 +92,20 @@ A future discovery input will use the shared endpoint identity. Planned discover
 
 Historical observations must not be overwritten.
 
-### Authentication profile
-- `id`
-- `project_id`
-- `target_id`
-- `name`
-- `auth_type`
-- `role_label NULL`
-- `credential_record_id`
-- `created_at`, `updated_at`
+### Authentication profiles and credential records
 
-Unique profile name per target. Role labels are descriptive metadata only.
+Revision `0006_authentication` creates `auth_profiles` and `encrypted_credentials`.
+Profiles store UUIDs, target and project IDs, unique names within each target, an
+authentication method, optional description and role, and timestamps. Status follows
+the owning target and project. The target foreign key includes the project ID.
 
-### Encrypted credential record
-- `id`
-- `project_id`
-- `target_id`
-- `auth_profile_id`
-- `format_version`
-- `algorithm`
-- `key_id`
-- `nonce`
-- `ciphertext`
-- `created_at`, `updated_at`
-
-Use authenticated encryption. Bind ciphertext to context with associated authenticated data, including stable identifiers and format version, so ciphertext cannot be copied to another profile/target undetected. Avoid storing a redundant authentication tag if the chosen library returns it appended to ciphertext; define one representation.
+Each profile has one encrypted credential written in the same transaction. The
+credential row stores its UUID, the composite project, target, and profile identity,
+the format version, nonce, ciphertext with integrated authentication tag, and timestamps.
+The composite foreign key and uniqueness constraint enforce credential ownership.
+Deletion cascades from target to profile to credential. Audit events retain an optional
+profile UUID without a foreign key so deletion preserves history.
+See the [authentication guide](AUTHENTICATION.md) for associated data and key storage.
 
 ### Assessment profile
 - `id`

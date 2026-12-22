@@ -3,6 +3,7 @@
 import os
 import platform
 import stat
+from asyncio import run
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
@@ -10,7 +11,10 @@ from pathlib import Path
 
 from apimap.application.database import configured_database, inspect_target
 from apimap.infrastructure.configuration import DatabaseMode, LogLevel, Settings, load_settings
+from apimap.infrastructure.credential_crypto import read_key
+from apimap.infrastructure.database.auth_repository import encrypted_credentials_exist
 from apimap.infrastructure.database.managed import Compose
+from apimap.infrastructure.database.session import DatabaseOptions
 from apimap.infrastructure.installation import installed_distribution, python_requirement
 from apimap.infrastructure.workspace import WorkspacePaths, is_private, resolve_workspace
 from apimap.shared.exceptions import ApimapError, ConfigurationError, DependencyError, ExitCode
@@ -122,11 +126,26 @@ def _database_dependencies() -> list[Diagnostic]:
     return checks
 
 
+def _key_check(paths: WorkspacePaths, options: DatabaseOptions | None = None) -> Diagnostic:
+    name = "Credential key"
+    try:
+        if read_key(paths) is not None:
+            return Diagnostic(name, "Private regular file with valid format and mode 0600.")
+        if options is not None and run(encrypted_credentials_exist(options)):
+            raise ConfigurationError(
+                "Missing with encrypted credentials present. Restore the original workspace key."
+            )
+    except ApimapError as error:
+        return _error(name, error)
+    return Diagnostic(name, "Uninitialized. Run apimap init when ready.", CheckStatus.INFO)
+
+
 def _database_checks(paths: WorkspacePaths, settings: Settings) -> list[Diagnostic]:
     mode = settings.database_mode
     if mode is None:
         return [
-            Diagnostic("Database", "Unconfigured. Run apimap init when ready.", CheckStatus.INFO)
+            Diagnostic("Database", "Unconfigured. Run apimap init when ready.", CheckStatus.INFO),
+            _key_check(paths),
         ]
 
     checks = [Diagnostic("Database mode", mode)]
@@ -172,6 +191,7 @@ def _database_checks(paths: WorkspacePaths, settings: Settings) -> list[Diagnost
             )
         else:
             checks.append(Diagnostic("Migrations", f"Current revision {revision}. Up to date."))
+    checks.append(_key_check(paths, target.options if status.migration else None))
     return checks
 
 

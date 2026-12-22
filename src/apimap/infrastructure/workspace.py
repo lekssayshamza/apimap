@@ -28,6 +28,10 @@ class WorkspacePaths:
         return self.config / "db.env"
 
     @property
+    def credential_key_file(self) -> Path:
+        return self.config / "credentials.key"
+
+    @property
     def current_project_file(self) -> Path:
         return self.config / "current-project"
 
@@ -138,6 +142,7 @@ def write_private_file(path: Path, text: str, *, previous: LocalFile | None = No
     try:
         with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
             staged = Path(stream.name)
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(text.encode("utf-8"))
             stream.flush()
             os.fsync(stream.fileno())

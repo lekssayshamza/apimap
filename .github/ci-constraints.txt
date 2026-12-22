@@ -16,6 +16,8 @@ ast-serialize==0.13.1
     # via mypy
 attrs==26.1.0
     # via aiohttp
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
 cfgv==3.5.0
     # via pre-commit
 colorama==0.4.6 ; sys_platform == 'win32'
@@ -24,6 +26,8 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   typer
 coverage==7.18.0
     # via pytest-cov
+cryptography==51.0.1
+    # via apimap (pyproject.toml)
 distlib==0.4.5
     # via virtualenv
 filelock==4.7.0
@@ -89,6 +93,8 @@ psycopg==3.3.10
     # via apimap (pyproject.toml)
 psycopg-binary==3.3.10 ; implementation_name != 'pypy'
     # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   apimap (pyproject.toml)

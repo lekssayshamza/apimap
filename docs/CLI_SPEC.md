@@ -166,18 +166,18 @@ Creation prompts for a missing name in a terminal. `project use` saves an active
 
 Targets resolve by name or UUID within the selected project. Subdomains are excluded by default. Editing a root URL or changing subdomain inclusion shows the proposed changes and requires a terminal confirmation or `--yes`. Scope rule commands take explicit options and rule UUIDs. Preview prints policy reasons and exits with `4` if any candidate is denied. Target deletion requires the target UUID and displays the effect on its rules. See [scope management](SCOPE_MANAGEMENT.md).
 
-`target show` displays private-network and loopback permissions. Confirm changes to either permission at the terminal prompt or with `--yes`. Both permissions default to false and can be changed only for an active target in an active project. These settings affect the Python transport. The CLI has no HTTP request command. [Transport guide](HTTP_TRANSPORT.md)
+`target show` displays private-network and loopback permissions. Confirm changes to either permission at the terminal prompt or with `--yes`. Both permissions default to false and can be changed only for an active target in an active project. These settings affect the Python transport. Discovery and the controlled authentication test use the transport. [Transport guide](HTTP_TRANSPORT.md)
 
 ## 8. Authentication
 
 - `apimap auth add --target TARGET`
-- `apimap auth list --target TARGET`
-- `apimap auth show PROFILE --target TARGET`
-- `apimap auth update PROFILE --target TARGET`
-- `apimap auth test PROFILE --target TARGET`
-- `apimap auth delete PROFILE --target TARGET`
+- `apimap auth list [--target TARGET]`
+- `apimap auth show PROFILE [--target TARGET] [--json]`
+- `apimap auth update PROFILE [--target TARGET] [--name NAME] [--role ROLE] [--description TEXT] [--replace-credentials]`
+- `apimap auth test PROFILE [--target TARGET] --endpoint "GET /api/me" --confirm-authorized`
+- `apimap auth delete PROFILE [--target TARGET] [--confirm PROFILE_UUID]`
 
-Use hidden prompts. Never accept secret values as command arguments. `auth test` requires a user-configured safe verification request/endpoint.
+Add and replacement use masked credential prompts. Profiles resolve by UUID or unambiguous name in the selected project. A test uses a concrete, approved GET in the profile's active target and reports only the status and interpretation or a sanitized error. Deletion confirms the exact profile UUID. [Authentication guide](AUTHENTICATION.md)
 
 ## 9. Discovery and import
 

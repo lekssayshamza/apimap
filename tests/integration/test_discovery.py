@@ -198,14 +198,21 @@ def test_upgrade_from_milestone_four(postgres_url: URL) -> None:
                 connection.begin(),
             ):
                 await connection.run_sync(apply)
-        catalog = Catalog.from_workspace()
-        await catalog.create_project("Legacy", "legacy")
-        await catalog.use_project("legacy")
-        target = await catalog.create_target("api", "https://example.test/", None, False)
+        project_id, target_id = uuid4(), uuid4()
+        with _connect(postgres_url) as db:
+            db.execute(
+                "INSERT INTO projects(id, slug, name) VALUES (%s, 'legacy', 'Legacy')",
+                (project_id,),
+            )
+            db.execute(
+                "INSERT INTO targets(id, project_id, name, root_url, root_hostname) "
+                "VALUES (%s, %s, 'api', 'https://example.test/', 'example.test')",
+                (target_id, project_id),
+            )
         result = await upgrade_database(options)
-        assert result.migration and result.migration.current == ("0005_discovery",)
-        assert (await catalog.target_scope("api")).target == target
-        assert await Discovery.from_workspace().list_runs() == []
+        assert result.migration and result.migration.current == ("0006_authentication",)
+        assert (await Catalog.from_workspace("legacy").target_scope("api")).target.id == target_id
+        assert await Discovery.from_workspace("legacy").list_runs() == []
 
     asyncio.run(exercise())
 

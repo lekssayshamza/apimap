@@ -91,23 +91,14 @@ Discovery runs and candidates persist with method outcomes and source attributio
 Known-method candidates integrate with pending endpoint inventory while preserving reviews.
 See [the discovery guide](PASSIVE_DISCOVERY.md) and [ADR 0006](adr/0006-passive-discovery.md).
 
-## Deferred — Credential manager
+## Milestone 6 — Authentication profiles and secure credential management
 
-Deliverables:
-- Interactive auth profile creation/update/deletion.
-- Auth profile persistence.
-- AES-GCM envelope format and local key manager.
-- Masked display and secret-safe logs.
-- Key backup/recovery design.
+Implements target-owned profiles, masked credential entry, AES-GCM persistence, private
+workspace key provisioning, read-only diagnostics, and a controlled authenticated GET
+against an approved endpoint. Key rotation and backup and restore tooling remain deferred.
+See the [authentication guide](AUTHENTICATION.md).
 
-Acceptance:
-- Credentials are encrypted at rest.
-- Tampering and context substitution fail.
-- Missing key does not trigger silent regeneration.
-- No secrets in terminal, logs, exception output, or DB plaintext fields.
-- Linux permissions and symlink behavior tested.
-
-## Milestone 6 — Further discovery adapters
+## Deferred — Further discovery adapters
 
 Implement in bounded sub-milestones:
 - Public metadata, robots, sitemap, and root-referenced JavaScript shipped in Milestone 5.

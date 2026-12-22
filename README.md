@@ -110,3 +110,11 @@ See the [contribution guide](CONTRIBUTING.md) for local hooks and integration te
 Milestone 5 provides bounded root, robots, sitemap, and referenced JavaScript inspection. Run apimap discover run --target TARGET --confirm-authorized after applying migrations. Inspect persisted results with discover list, discover show RUN_UUID, and discover candidates RUN_UUID.
 
 See the [passive discovery guide](docs/PASSIVE_DISCOVERY.md).
+
+## Authentication profiles
+
+Run `apimap init --yes` to prepare the workspace key and apply migrations.
+`apimap auth add --target TARGET` uses masked prompts. An approved concrete GET
+endpoint can be tested with `apimap auth test PROFILE --endpoint "GET /api/me" --confirm-authorized`.
+See the [authentication guide](docs/AUTHENTICATION.md) for profile management, key recovery
+limits, and verification behavior.

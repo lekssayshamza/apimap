@@ -48,6 +48,8 @@ class Deletion:
     source_count: int
     discovery_count: int
     candidate_count: int
+    profile_count: int
+    credential_count: int
 
     @property
     def resource(self) -> Project | Target:
@@ -347,6 +349,8 @@ class Catalog(CatalogSelection):
                 plan.source_count,
                 plan.discovery_count,
                 plan.candidate_count,
+                plan.profile_count,
+                plan.credential_count,
             ):
                 raise InputError(
                     "The project or its dependent counts changed. Review the deletion again."

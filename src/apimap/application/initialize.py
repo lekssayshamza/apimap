@@ -1,5 +1,6 @@
 """Prepare and verify a repeatable APIMAP workspace initialization."""
 
+from asyncio import run
 from dataclasses import dataclass
 
 from pydantic import SecretStr
@@ -11,6 +12,8 @@ from apimap.infrastructure.configuration import (
     load_workspace_settings,
     parse_dotenv,
 )
+from apimap.infrastructure.credential_crypto import create_key, read_key
+from apimap.infrastructure.database.auth_repository import encrypted_credentials_exist
 from apimap.infrastructure.database.managed import Compose, prepare_managed
 from apimap.infrastructure.database.migration import DatabaseStatus
 from apimap.infrastructure.installation import require_supported_python
@@ -19,6 +22,7 @@ from apimap.infrastructure.workspace import (
     WorkspacePaths,
     initialize_directories,
     is_private,
+    lock_configuration,
     read_local_file,
     resolve_workspace,
     write_private_file,
@@ -108,4 +112,14 @@ def initialize(
 
     if target.deployment is not None:
         Compose().start(paths, target.deployment, settings.db_start_timeout)
-    return Initialization(paths, target, inspect_target(target))
+    status = inspect_target(target)
+    if status.migration is not None:
+        with lock_configuration(paths):
+            if read_key(paths) is None:
+                if run(encrypted_credentials_exist(target.options)):
+                    raise ConfigurationError(
+                        "The credential key is missing and encrypted credentials exist. "
+                        "Restore the original key or those credentials cannot be recovered."
+                    )
+                create_key(paths)
+    return Initialization(paths, target, status)

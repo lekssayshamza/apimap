@@ -4,7 +4,7 @@ import os
 import stat
 import subprocess
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from psycopg.errors import InvalidPassword
@@ -233,6 +233,8 @@ def test_managed_init_recovers_without_regenerating_credentials(
         "apimap.application.initialize.inspect_target",
         Mock(return_value=DatabaseStatus("18.6", MigrationState((), ("0001_workspace",)))),
     )
+    probe = AsyncMock(return_value=False)
+    monkeypatch.setattr("apimap.application.initialize.encrypted_credentials_exist", probe)
     cli = CliRunner()
     command = ["init", "--mode", "managed", "--non-interactive"]
     failure = cli.invoke(create_app(), command)
@@ -249,6 +251,8 @@ def test_managed_init_recovers_without_regenerating_credentials(
     assert paths.managed_file.stat().st_ino == original.st_ino
     assert first.password not in failure.output + retry.output
     assert compose.start.call_count == 2
+    probe.assert_awaited_once()
+    assert paths.credential_key_file.is_file()
 
     paths.managed_file.unlink()
     missing = cli.invoke(create_app(), command)
