@@ -2,7 +2,7 @@
 
 import platform
 import sys
-from importlib.metadata import PackageNotFoundError
+from importlib.metadata import PackageNotFoundError, version
 
 import pytest
 from typer.testing import CliRunner
@@ -23,6 +23,8 @@ def test_import_package() -> None:
 
 def test_absent_optional_tools_are_informational(monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(package: str) -> str:
+        if package in {"SQLAlchemy", "psycopg", "Alembic"}:
+            return version(package)
         raise PackageNotFoundError(package)
 
     monkeypatch.setattr(diagnostics, "version", missing)

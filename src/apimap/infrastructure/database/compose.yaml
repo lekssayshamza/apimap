@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: apimap
+      POSTGRES_USER: apimap
+      POSTGRES_PASSWORD: ${APIMAP_MANAGED_PASSWORD:?Initialize APIMAP first}
+    ports:
+      - "127.0.0.1:${APIMAP_MANAGED_PORT:?Initialize APIMAP first}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, apimap, -d, apimap]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+volumes:
+  postgres-data:

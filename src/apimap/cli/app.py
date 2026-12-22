@@ -4,7 +4,9 @@ from typing import Annotated
 
 import typer
 
+from apimap.cli.commands.database import create_database_cli
 from apimap.cli.commands.doctor import doctor
+from apimap.cli.commands.initialize import initialize_command
 from apimap.cli.output import OutputOptions
 from apimap.infrastructure.installation import installed_distribution
 
@@ -60,5 +62,9 @@ def create_app() -> typer.Typer:
         """Print the installed APIMAP version."""
         _show_version(context.find_object(OutputOptions) or OutputOptions())
 
-    app.command(short_help="Run read-only installation and configuration checks.")(doctor)
+    app.command(short_help="Check the installation, workspace and database read-only.")(doctor)
+    app.command("init", short_help="Initialize or resume an APIMAP workspace.")(initialize_command)
+    app.add_typer(
+        create_database_cli(), name="db", help="Inspect and maintain the workspace database."
+    )
     return app

@@ -7,6 +7,7 @@ class ExitCode(IntEnum):
     SUCCESS = 0
     ERROR = 1
     INVALID_INPUT = 2
+    DATABASE_ERROR = 3
     CANCELLED = 6
     MISSING_DEPENDENCY = 7
 
@@ -27,3 +28,9 @@ class DependencyError(ApimapError):
     """A required runtime dependency is unavailable or incompatible."""
 
     exit_code = ExitCode.MISSING_DEPENDENCY
+
+
+class DatabaseError(ApimapError):
+    """A database or managed deployment operation failed."""
+
+    exit_code = ExitCode.DATABASE_ERROR

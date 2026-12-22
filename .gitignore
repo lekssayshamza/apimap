@@ -22,3 +22,5 @@ htmlcov/
 .env
 .env.*
 !.env.example
+config.env
+db.env

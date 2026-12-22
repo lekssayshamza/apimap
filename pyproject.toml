@@ -9,11 +9,14 @@ description = "Local-first foundation for API discovery and security assessment"
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
 dependencies = [
+    "alembic>=1.20.1,<2",
     "packaging>=26,<27",
+    "psycopg[binary]>=3.3.10,<4",
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16.4,<3",
     "python-dotenv>=1.2.4,<1.3",
     "rich>=15,<16",
+    "sqlalchemy[asyncio]>=2.0.50,<2.1",
     "typer>=0.29.5,<0.30",
 ]
 
@@ -33,9 +36,18 @@ apimap = "apimap.main:main"
 where = ["src"]
 namespaces = false
 
+[tool.setuptools.package-data]
+"apimap.infrastructure.database" = [
+    "compose.yaml",
+    "migrations/*.py",
+    "migrations/*.mako",
+    "migrations/versions/*.py",
+]
+
 [tool.pytest.ini_options]
 addopts = "--strict-markers --strict-config"
 testpaths = ["tests"]
+markers = ["postgres: integration tests requiring a dedicated local PostgreSQL test server"]
 
 [tool.coverage.run]
 branch = true

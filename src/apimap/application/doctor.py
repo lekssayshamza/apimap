@@ -8,11 +8,12 @@ from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from packaging.specifiers import InvalidSpecifier, SpecifierSet
-
-from apimap.infrastructure.configuration import LogLevel, configuration_directory, load_settings
-from apimap.infrastructure.installation import installed_distribution
-from apimap.shared.exceptions import ConfigurationError, DependencyError, ExitCode
+from apimap.application.database import configured_database, inspect_target
+from apimap.infrastructure.configuration import DatabaseMode, LogLevel, Settings, load_settings
+from apimap.infrastructure.database.managed import Compose
+from apimap.infrastructure.installation import installed_distribution, python_requirement
+from apimap.infrastructure.workspace import WorkspacePaths, is_private, resolve_workspace
+from apimap.shared.exceptions import ApimapError, ConfigurationError, DependencyError, ExitCode
 
 
 class CheckStatus(StrEnum):
@@ -53,15 +54,12 @@ def _installation_checks() -> tuple[Diagnostic, Diagnostic]:
         )
 
     package_check = Diagnostic("APIMAP package", package.version)
-    requires_python = package.metadata.get("Requires-Python")
     try:
-        if not isinstance(requires_python, str) or not requires_python:
-            raise InvalidSpecifier
-        supported = SpecifierSet(requires_python).contains(runtime, prereleases=False)
-    except InvalidSpecifier:
+        runtime, requires_python, supported = python_requirement(package)
+    except DependencyError as error:
         return package_check, Diagnostic(
             "Python",
-            f"{runtime}. Reinstall APIMAP to restore the supported Python range in its metadata.",
+            f"{runtime}. {error}",
             CheckStatus.ERROR,
             ExitCode.MISSING_DEPENDENCY,
         )
@@ -108,15 +106,106 @@ def _development_checks() -> tuple[Diagnostic, ...]:
     return tuple(checks)
 
 
+def _error(name: str, error: ApimapError) -> Diagnostic:
+    return Diagnostic(name, str(error), CheckStatus.ERROR, error.exit_code)
+
+
+def _database_dependencies() -> list[Diagnostic]:
+    checks = []
+    for package in ("SQLAlchemy", "psycopg", "Alembic"):
+        try:
+            checks.append(Diagnostic(package, version(package)))
+        except PackageNotFoundError:
+            checks.append(
+                _error(package, DependencyError("Reinstall APIMAP with its dependencies."))
+            )
+    return checks
+
+
+def _database_checks(paths: WorkspacePaths, settings: Settings) -> list[Diagnostic]:
+    mode = settings.database_mode
+    if mode is None:
+        return [
+            Diagnostic("Database", "Unconfigured. Run apimap init when ready.", CheckStatus.INFO)
+        ]
+
+    checks = [Diagnostic("Database mode", mode)]
+    if mode == DatabaseMode.MANAGED:
+        try:
+            Compose().check()
+        except DependencyError as error:
+            checks.append(_error("Docker Compose", error))
+        else:
+            checks.append(
+                Diagnostic("Docker Compose", "Available with access to the local daemon.")
+            )
+
+    try:
+        target = configured_database(paths, settings)
+    except ConfigurationError as error:
+        return [*checks, _error("Database configuration", error)]
+    checks.append(Diagnostic("Database configuration", "Effective connection settings are valid."))
+    try:
+        status = inspect_target(target)
+    except ApimapError as error:
+        return [*checks, _error("PostgreSQL", error)]
+
+    checks.append(Diagnostic("PostgreSQL", f"Connected to PostgreSQL {status.version}."))
+    if status.migration is None:
+        checks.append(
+            Diagnostic(
+                "Migrations",
+                status.migration_error or "Unavailable.",
+                CheckStatus.ERROR,
+                ExitCode.DATABASE_ERROR,
+            )
+        )
+    else:
+        revision = ", ".join(status.migration.current) or "none"
+        if status.migration.pending:
+            checks.append(
+                Diagnostic(
+                    "Migrations",
+                    f"Revision {revision}. Run apimap db upgrade to apply pending migrations.",
+                    CheckStatus.INFO,
+                )
+            )
+        else:
+            checks.append(Diagnostic("Migrations", f"Current revision {revision}. Up to date."))
+    return checks
+
+
+def _workspace_directory(name: str, path: Path) -> Diagnostic:
+    check = _check_configuration_path(name, path, directory=True)
+    if check.status != CheckStatus.OK:
+        return check
+    try:
+        if not path.is_symlink() and is_private(path.stat()):
+            return Diagnostic(name, "Owner-only directory is readable and searchable.")
+    except OSError:
+        pass
+    return _error(
+        name, ConfigurationError("Expected an owner-only directory with no symlink (chmod 700).")
+    )
+
+
 def run_doctor() -> DoctorReport:
     """Inspect the installation and validate configuration without changing local state."""
     checks = list(_installation_checks())
-    config_dir = configuration_directory()
-    checks.append(_check_configuration_path("Configuration directory", config_dir, directory=True))
+    paths = resolve_workspace()
+    checks.append(
+        _check_configuration_path("Configuration directory", paths.config, directory=True)
+    )
+    for name, path in (
+        ("Data directory", paths.data),
+        ("Cache directory", paths.cache),
+        ("State directory", paths.state),
+    ):
+        checks.append(_workspace_directory(name, path))
 
     files = []
     for label, path in (
-        ("User config.env", config_dir / "config.env"),
+        ("User config.env", paths.config_file),
         ("Working directory .env", Path(".env")),
     ):
         check = _check_configuration_path(label, path)
@@ -125,16 +214,22 @@ def run_doctor() -> DoctorReport:
             files.append(path)
 
     level = LogLevel.WARNING
+    requirements = _database_dependencies()
     if any(check.exit_code == ExitCode.INVALID_INPUT for check in checks):
         checks.append(
             Diagnostic("Settings", "Check the configuration paths above.", CheckStatus.INFO)
         )
     else:
         try:
-            level = load_settings(tuple(files)).log_level
+            settings = load_settings(tuple(files))
+            level = settings.log_level
         except ConfigurationError as error:
             checks.append(Diagnostic("Settings", str(error), CheckStatus.ERROR, error.exit_code))
         else:
             checks.append(Diagnostic("Settings", "Effective settings passed validation."))
+            if settings.database_mode is not None:
+                checks.append(_workspace_directory("Configuration privacy", paths.config))
+            if all(check.exit_code == ExitCode.SUCCESS for check in (*checks, *requirements)):
+                checks.extend(_database_checks(paths, settings))
 
-    return DoctorReport((*checks, *_development_checks()), level)
+    return DoctorReport((*checks, *requirements, *_development_checks()), level)

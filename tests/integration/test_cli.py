@@ -123,3 +123,11 @@ def test_conflicting_output_flags_are_invalid() -> None:
     result = run_cli("--verbose", "--quiet", "doctor")
     assert result.returncode == 2
     assert "Choose either --verbose or --quiet" in result.stderr
+
+
+def test_database_url_supplied_as_a_cli_argument_is_not_echoed() -> None:
+    fake_url = "postgresql+psycopg://example:private-test-value@localhost/apimap"
+    result = run_cli("init", fake_url)
+    assert result.returncode == 2
+    assert "hidden init prompt" in result.stderr
+    assert "private-test-value" not in result.stdout + result.stderr

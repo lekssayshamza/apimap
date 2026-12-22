@@ -7,6 +7,17 @@ from apimap.shared.exceptions import ExitCode
 
 def main() -> int:
     """Run the CLI and return a process exit status."""
+    if any(
+        scheme in argument.lower()
+        for argument in sys.argv[1:]
+        for scheme in ("postgresql://", "postgresql+psycopg://")
+    ):
+        print(
+            "Error: Supply the database URL through configuration or the hidden init prompt.",
+            file=sys.stderr,
+        )
+        return ExitCode.INVALID_INPUT
+
     try:
         from apimap.cli.app import create_app
         from apimap.cli.output import OutputOptions

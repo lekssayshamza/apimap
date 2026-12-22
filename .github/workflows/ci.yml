@@ -15,6 +15,20 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.13', '3.14']
+    services:
+      postgres:
+        image: postgres:18@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722
+        env:
+          POSTGRES_DB: apimap_test
+          POSTGRES_USER: apimap_test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U apimap_test -d apimap_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,5 +52,8 @@ jobs:
         run: |
           python -m mypy
           python -m pre_commit validate-config
+          python -m pre_commit run --all-files
       - name: Run tests
+        env:
+          TEST_APIMAP_POSTGRES_URL: postgresql+psycopg://apimap_test:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/apimap_test
         run: python -m pytest --cov --cov-report=term-missing
