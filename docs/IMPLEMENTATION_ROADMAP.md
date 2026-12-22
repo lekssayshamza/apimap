@@ -56,7 +56,25 @@ Acceptance:
 
 The milestone numbering reflects the implemented PostgreSQL foundation in Milestone 1 and catalog and scope workflows in Milestone 2. [Milestone 1 ADR](adr/0002-workspace-postgresql.md) · [Milestone 2 ADR](adr/0003-catalog-scope.md)
 
-## Milestone 3 — Safe HTTP execution foundation
+## Milestone 3 — Endpoint inventory and OpenAPI import
+
+Status: Complete.
+
+Deliverables:
+- Persistent endpoint and source records with composite project/target ownership.
+- Shared normalized identity for manual registration and local OpenAPI 3.0 and 3.1 imports.
+- Pending, approved, and rejected review states with offline scope checks and audit events.
+- Inventory listing, filtering, inspection, and JSON export.
+
+Acceptance:
+- One endpoint per normalized route and target, with distinct source records and repeatable imports.
+- Local JSON/YAML loading with bounded input and in-document references only.
+- Review decisions survive re-import and new approvals always recheck current scope.
+- Installed Alembic migrations upgrade the Milestone 2 schema.
+
+[Inventory guide](ENDPOINT_INVENTORY.md) · [Milestone 3 ADR](adr/0004-endpoint-inventory.md)
+
+## Milestone 4 — Safe HTTP execution foundation
 
 Deliverables:
 - Shared HTTPX execution service.
@@ -74,7 +92,7 @@ Acceptance:
 
 This milestone has a mandatory security review gate.
 
-## Milestone 4 — Credential manager
+## Milestone 5 — Credential manager
 
 Deliverables:
 - Interactive auth profile creation/update/deletion.
@@ -89,23 +107,6 @@ Acceptance:
 - Missing key does not trigger silent regeneration.
 - No secrets in terminal, logs, exception output, or DB plaintext fields.
 - Linux permissions and symlink behavior tested.
-
-## Milestone 5 — Endpoint inventory and OpenAPI import
-
-Deliverables:
-- Canonical endpoint domain model.
-- Endpoint/source/observation persistence.
-- Deduplication and provenance.
-- Manual endpoint registration.
-- OpenAPI YAML/JSON import and preview.
-- Approval/rejection/exclusion workflow.
-
-Acceptance:
-- Same method/path from multiple sources maps to one endpoint.
-- Provenance is retained.
-- Invalid OpenAPI input fails safely.
-- Imported server URLs do not expand target scope.
-- Inventory filters and JSON export work.
 
 ## Milestone 6 — Discovery adapters
 

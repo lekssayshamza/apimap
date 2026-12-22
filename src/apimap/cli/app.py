@@ -7,6 +7,7 @@ import typer
 from apimap.cli.commands.database import create_database_cli
 from apimap.cli.commands.doctor import doctor
 from apimap.cli.commands.initialize import initialize_command
+from apimap.cli.commands.inventory import create_endpoint_cli, create_import_cli
 from apimap.cli.commands.project import create_project_cli
 from apimap.cli.commands.target import create_target_cli
 from apimap.cli.output import OutputOptions
@@ -76,4 +77,6 @@ def create_app() -> typer.Typer:
     )
     app.add_typer(create_project_cli(), name="project", help="Manage workspace projects.")
     app.add_typer(create_target_cli(), name="target", help="Manage targets and their URL scope.")
+    app.add_typer(create_endpoint_cli(), name="endpoint", help="Manage and review API endpoints.")
+    app.add_typer(create_import_cli(), name="import", help="Import endpoints from local documents.")
     return app

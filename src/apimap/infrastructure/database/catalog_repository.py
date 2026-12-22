@@ -21,6 +21,7 @@ from apimap.infrastructure.database.catalog_models import (
     ScopeRuleRow,
     TargetRow,
 )
+from apimap.infrastructure.database.inventory_models import EndpointRow, EndpointSourceRow
 from apimap.infrastructure.database.session import DatabaseOptions, open_database
 from apimap.shared.exceptions import DatabaseError, InputError
 
@@ -80,17 +81,23 @@ def _rule(row: ScopeRuleRow) -> ScopeRule:
 
 
 @asynccontextmanager
-async def catalog_transaction(options: DatabaseOptions) -> AsyncIterator["CatalogRepository"]:
+async def catalog_session(options: DatabaseOptions) -> AsyncIterator[AsyncSession]:
     async with open_database(options) as database, database.session() as session:
         try:
             async with session.begin():
-                yield CatalogRepository(session)
+                yield session
         except ProgrammingError as error:
             if isinstance(error.orig, PsycopgError) and error.orig.sqlstate == "42P01":
                 raise DatabaseError(
                     "The catalog schema is missing. Run apimap db upgrade."
                 ) from None
             raise
+
+
+@asynccontextmanager
+async def catalog_transaction(options: DatabaseOptions) -> AsyncIterator["CatalogRepository"]:
+    async with catalog_session(options) as session:
+        yield CatalogRepository(session)
 
 
 class CatalogRepository:
@@ -267,7 +274,9 @@ class CatalogRepository:
             row.enabled = enabled
         return _rule(row)
 
-    async def dependent_counts(self, project_id: UUID, target_id: UUID | None) -> tuple[int, int]:
+    async def dependent_counts(
+        self, project_id: UUID, target_id: UUID | None
+    ) -> tuple[int, int, int, int]:
         targets = (
             select(func.count()).select_from(TargetRow).where(TargetRow.project_id == project_id)
         )
@@ -278,17 +287,39 @@ class CatalogRepository:
                 ScopeRuleRow.project_id == project_id,
             )
         )
+        endpoints = (
+            select(func.count())
+            .select_from(EndpointRow)
+            .where(EndpointRow.project_id == project_id)
+        )
+        sources = (
+            select(func.count())
+            .select_from(EndpointSourceRow)
+            .where(EndpointSourceRow.project_id == project_id)
+        )
         if target_id is not None:
             targets = targets.where(TargetRow.id == target_id)
             rules = rules.where(ScopeRuleRow.target_id == target_id)
-        return (await self._session.scalar(targets) or 0, await self._session.scalar(rules) or 0)
+            endpoints = endpoints.where(EndpointRow.target_id == target_id)
+            sources = sources.where(EndpointSourceRow.target_id == target_id)
+        query = select(*(count.scalar_subquery() for count in (targets, rules, endpoints, sources)))
+        target_count, rule_count, endpoint_count, source_count = (
+            await self._session.execute(query)
+        ).one()
+        return target_count, rule_count, endpoint_count, source_count
 
     async def delete(self, project_id: UUID, target_id: UUID | None) -> None:
         rules = delete(ScopeRuleRow).where(ScopeRuleRow.project_id == project_id)
+        sources = delete(EndpointSourceRow).where(EndpointSourceRow.project_id == project_id)
+        endpoints = delete(EndpointRow).where(EndpointRow.project_id == project_id)
         targets = delete(TargetRow).where(TargetRow.project_id == project_id)
         if target_id is not None:
             rules = rules.where(ScopeRuleRow.target_id == target_id)
+            sources = sources.where(EndpointSourceRow.target_id == target_id)
+            endpoints = endpoints.where(EndpointRow.target_id == target_id)
             targets = targets.where(TargetRow.id == target_id)
+        await self._session.execute(sources)
+        await self._session.execute(endpoints)
         await self._session.execute(rules)
         await self._session.execute(targets)
         if target_id is None:
@@ -300,6 +331,8 @@ class CatalogRepository:
         project_id: UUID,
         target_id: UUID | None = None,
         rule_id: UUID | None = None,
+        *,
+        endpoint_id: UUID | None = None,
     ) -> None:
         self._session.add(
             AuditEventRow(
@@ -307,6 +340,7 @@ class CatalogRepository:
                 project_id=project_id,
                 target_id=target_id,
                 rule_id=rule_id,
+                endpoint_id=endpoint_id,
                 action=action,
                 actor_uid=os.getuid(),
             )

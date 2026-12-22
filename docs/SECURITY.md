@@ -102,6 +102,8 @@ Rules:
 
 Implementation gate: document how HTTPX/httpcore transport integration guarantees the connected peer IP is within policy before sending the HTTP request.
 
+Milestone 3 uses the offline scope policy for manual registrations and approvals. A route template is approvable only when its fixed prefix is covered and no possible parameter expansion overlaps an exclusion. Imports may add pending rows outside scope for review. Current scope and lifecycle are checked in the same transaction as an approval. A past approval confers no transport authorization. [Inventory guide](ENDPOINT_INVENTORY.md)
+
 ## 5. HTTP execution safety
 
 One shared HTTP execution service is used by discovery and assessment.
@@ -183,6 +185,8 @@ Regex-based secret detection is imperfect. Document this limitation and allow us
 - Audit records must not contain secrets.
 
 Catalog audit events record action names, resource UUIDs, a local UID, and timestamps. URLs, rule patterns, names, descriptions, and configuration values stay out of the event payload. Preview omits query contents from terminal output. Permanent deletion preserves audit events and requires the exact reviewed resource UUID.
+
+OpenAPI import reads one bounded regular local file and uses safe YAML construction. Only references inside the loaded document can be followed. The inventory records a structural projection and omits security schemes, request and response examples, parameter defaults, and server URLs. Audit events record resource UUIDs and action names, without document or review contents. Endpoint and source foreign keys enforce ownership across the selected project and target.
 
 ## 10. Security testing requirements
 

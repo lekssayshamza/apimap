@@ -101,7 +101,7 @@ def create_project_cli() -> typer.Typer:
             str | None, typer.Option(help="Confirm with this project's exact UUID.")
         ] = None,
     ) -> None:
-        """Permanently delete a project, its targets, and their rules."""
+        """Permanently delete a project and its dependent catalog records."""
         with catalog_command(context) as (catalog, options):
             plan = run(catalog.prepare_deletion(project=project))
             resource_id = confirm_deletion(options, plan, confirm)

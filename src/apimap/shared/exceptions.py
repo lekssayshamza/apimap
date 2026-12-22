@@ -9,6 +9,7 @@ class ExitCode(IntEnum):
     INVALID_INPUT = 2
     DATABASE_ERROR = 3
     SCOPE_DENIED = 4
+    PARTIAL = 5
     CANCELLED = 6
     MISSING_DEPENDENCY = 7
 
@@ -29,6 +30,12 @@ class InputError(ApimapError):
     """A request contains invalid input or violates a catalog lifecycle rule."""
 
     exit_code = ExitCode.INVALID_INPUT
+
+
+class ScopeError(ApimapError):
+    """The offline scope policy denied a request."""
+
+    exit_code = ExitCode.SCOPE_DENIED
 
 
 class DependencyError(ApimapError):

@@ -2,31 +2,39 @@
 
 import sys
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from uuid import UUID
 
 import typer
 from rich.table import Table
 
-from apimap.application.catalog import Catalog, Deletion
+from apimap.application.catalog import Catalog, CatalogSelection, Deletion
 from apimap.cli.output import OutputOptions
 from apimap.domain.catalog import identifier_uuid
 from apimap.shared.exceptions import ExitCode, InputError
 
 
 @contextmanager
-def catalog_command(context: typer.Context) -> Iterator[tuple[Catalog, OutputOptions]]:
+def workspace_command[Service: CatalogSelection](
+    context: typer.Context, service: type[Service]
+) -> Iterator[tuple[Service, OutputOptions]]:
     options = context.find_object(OutputOptions) or OutputOptions()
     project = context.meta.get("project")
     try:
-        yield Catalog.from_workspace(project if isinstance(project, str) else None), options
+        yield service.from_workspace(project if isinstance(project, str) else None), options
     except typer.Exit:
         raise
     except typer.Abort:
         raise typer.Exit(ExitCode.CANCELLED) from None
     except Exception as error:
         raise options.fail(error) from None
+
+
+def catalog_command(
+    context: typer.Context,
+) -> AbstractContextManager[tuple[Catalog, OutputOptions]]:
+    return workspace_command(context, Catalog)
 
 
 def show_table(
@@ -67,6 +75,8 @@ def confirm_deletion(options: OutputOptions, plan: Deletion, confirmation: str |
         ("Confirm with UUID", str(resource.id)),
         ("Targets to delete", str(plan.target_count)),
         ("Scope rules to delete", str(plan.rule_count)),
+        ("Endpoints to delete", str(plan.endpoint_count)),
+        ("Endpoint sources to delete", str(plan.source_count)),
         ("Audit events", "Retained"),
     ]
     show_table(options, "Permanent deletion", ("Item", "Impact"), details, always=True)

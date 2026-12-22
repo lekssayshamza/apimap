@@ -50,34 +50,28 @@ The composite foreign key points to `targets(project_id, id)` and restricts dele
 - summary counters and diagnostic metadata
 
 ### Endpoint
-- `id`
-- `project_id`
-- `target_id`
-- `method`
-- `normalized_path`
-- `display_path`
-- `approval_status`
-- `validation_status`
-- `first_discovered_at`
-- `last_observed_at`
+
+- `id UUID PRIMARY KEY`, `project_id`, `target_id`
+- `method`, canonical route `path`
+- Optional `summary` and `operation_id`
+- `operation_metadata JSONB`, a typed projection of parameters, request and response content, tags, and deprecation
+- `review_status` (pending/approved/rejected), optional `review_note`, `reviewed_at`, `reviewed_by` (local Unix UID)
 - `created_at`, `updated_at`
 
-Unique identity initially: `(target_id, method, normalized_path)`. Method normalization and path canonicalization must be deterministic and tested. Decide how to represent wildcard/template paths and trailing slashes before migration is frozen.
+The endpoint identity is unique by `(target_id, method, path)`. The composite foreign key `(project_id, target_id)` references `targets(project_id, id)`. A unique key over `(project_id, target_id, id)` supports child ownership constraints. The index on `(project_id, review_status)` supports filtered project lists. Review fields are checked for consistency with the status. The method and path are normalized in the domain. Named templates and trailing slashes are preserved.
 
-### Discovery source
-Join/provenance record connecting an endpoint to discovery execution and source details:
-- `id`
-- `project_id`
-- `target_id`
-- `endpoint_id`
-- `discovery_id`
-- `source_type`
-- `source_locator` (sanitized)
-- `confidence`
-- `metadata JSONB`
-- `observed_at`
+### Endpoint source
 
-Preserve multiple sources for one endpoint.
+- `id UUID PRIMARY KEY`, `project_id`, `target_id`, `endpoint_id`
+- `source_type` (openapi/manual), `source_identifier`, optional `source_location`
+- Optional `document_hash` (SHA-256 of original file bytes), `document_title`, `document_version`
+- `first_seen_at`, `last_seen_at`
+
+A source belongs to its endpoint through a restrictive composite foreign key `(project_id, target_id, endpoint_id)`. Each `(endpoint_id, source_type, source_identifier)` is unique. Manual provenance uses a fixed identifier. OpenAPI provenance hashes the document fingerprint together with its operation pointer. The pointer and document fingerprint are also stored independently. Re-import refreshes last-seen timestamps. Raw documents, security declarations, and example or default values stay outside the database.
+
+### Discovery source (planned)
+
+A future discovery input will use the shared endpoint identity. Planned discovery provenance includes project, target, endpoint and discovery IDs, source type, sanitized locator, confidence, bounded metadata, and observation time. The inventory begins with OpenAPI and manual sources.
 
 ### Endpoint observation
 - `id`
@@ -241,7 +235,7 @@ Evidence objects may be referenced by multiple metadata records. Deletion must b
 - `id UUID PRIMARY KEY`, `project_id`, optional `target_id` and `rule_id`
 - `actor_uid` (local Unix UID for attribution), `action`, `created_at`
 
-Milestone 2 events record fixed action names and resource UUIDs, with no free-form payload. Events survive resource deletion, so audit identifiers intentionally have no live foreign keys. Query history by `(project_id, created_at)`. Database catalog changes and their events share a transaction.
+Catalog and inventory events record fixed action names and resource UUIDs, with no free-form payload. Events survive resource deletion, so audit identifiers intentionally have no live foreign keys. Query history by `(project_id, created_at)`. Database catalog changes and their events share a transaction.
 
 ## 3. Referential integrity
 
@@ -315,7 +309,7 @@ Requirements:
 ## 8. Migrations and backups
 
 - Alembic owns all schema changes.
-- `0001_workspace` is the original baseline. `0002_catalog` adds projects, targets, scope rules, and audit events.
+- `0001_workspace` is the original baseline. `0002_catalog` adds projects, targets, scope rules, and audit events. `0003_inventory` adds endpoints, endpoint sources, and nullable endpoint UUIDs on audit events.
 - No automatic destructive schema reset.
 - `doctor` reports migration drift but does not silently mutate.
 - Backups must include PostgreSQL data, evidence objects, configuration needed for recovery, and separately protected encryption key material.

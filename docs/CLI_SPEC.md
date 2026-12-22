@@ -48,14 +48,12 @@ apimap
 ├── discover
 ├── import
 │   └── openapi
-├── endpoints
+├── endpoint
 │   ├── add
 │   ├── list
 │   ├── show
 │   ├── approve
 │   ├── reject
-│   ├── exclude
-│   ├── include
 │   └── export
 ├── profile
 │   ├── list
@@ -148,7 +146,7 @@ Backup must include coordinated database/evidence/config/key recovery material a
 - `apimap project archive SLUG_OR_UUID`
 - `apimap project delete SLUG_OR_UUID [--confirm UUID]`
 
-Creation prompts for a missing name in a terminal. `project use` saves an active UUID in the workspace. Archiving preserves targets and their rules. Permanent deletion shows the project name, dependent counts, and UUID. Type that UUID at the terminal prompt or supply it with `--confirm UUID`.
+Creation prompts for a missing name in a terminal. `project use` saves an active UUID in the workspace. Archiving preserves targets, rules, inventory, and sources. Permanent deletion shows the project name, dependent counts, and UUID. Type that UUID at the terminal prompt or supply it with `--confirm UUID`.
 
 ## 7. Targets and scope
 
@@ -202,24 +200,14 @@ OpenAPI:
 
 ## 10. Endpoint inventory
 
-- `apimap endpoints add --target TARGET --method METHOD --path PATH`
-- `apimap endpoints list --target TARGET`
-- `apimap endpoints show ENDPOINT`
-- `apimap endpoints approve ENDPOINT`
-- `apimap endpoints reject ENDPOINT`
-- `apimap endpoints exclude ENDPOINT`
-- `apimap endpoints include ENDPOINT`
-- `apimap endpoints export --target TARGET --format json`
+- `apimap endpoint add --target TARGET --method METHOD --path PATH [--summary TEXT]`
+- `apimap endpoint list [--target TARGET] [--status pending|approved|rejected]`
+- `apimap endpoint show ENDPOINT_UUID`
+- `apimap endpoint approve ENDPOINT_UUID`
+- `apimap endpoint reject ENDPOINT_UUID [--note TEXT]`
+- `apimap endpoint export --format json [--target TARGET] [--status pending|approved|rejected]`
 
-Filters:
-- `--method`
-- `--status`
-- `--source`
-- `--path`
-- `--validated`
-- pagination and sorting options.
-
-Active assessment requires approved endpoints. Passive assessment may use validated in-scope endpoints under policy.
+Use the current active project or specify the global `--project` override. New endpoints are pending. Manual registration and explicit approval enforce current offline scope, and archive blocks new approvals. Export emits a JSON object with project context, endpoint metadata, and provenance. Exit code 4 indicates a scope denial. See [Endpoint inventory and OpenAPI import](ENDPOINT_INVENTORY.md).
 
 ## 11. Assessment profiles
 

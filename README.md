@@ -2,7 +2,7 @@
 
 APIMAP (API Discovery & Security Assessment Framework) is a local-first command-line project for API discovery and security assessment on Linux.
 
-Milestone 2 adds persistent projects, targets, scope rules, and offline scope preview. API discovery, HTTP execution, and security assessment remain planned.
+Milestone 3 adds a persistent endpoint inventory, local OpenAPI imports, manual registration, review, and JSON export. Automated discovery, HTTP execution, and security assessment remain planned.
 
 ## Development installation
 
@@ -53,6 +53,18 @@ Place global options before the command. `--no-color` disables color in command 
 `project use` saves a project UUID in the workspace. Put `--project SLUG_OR_UUID` before a command to override it for that invocation. Target names are scoped to their project. Archiving preserves records. Permanent delete shows the impact and requires the exact resource UUID.
 
 Scope preview evaluates the target scheme, effective port, hostname, and path without contacting the candidate URL or resolving DNS. Subdomains require explicit opt-in, and exclusions always win. See the [scope management guide](docs/SCOPE_MANAGEMENT.md) for commands, URL normalization, and limitations.
+
+## Endpoint inventory
+
+```sh
+apimap db upgrade
+apimap import openapi ./api.yaml --target production-api
+apimap endpoint add --target production-api --method GET --path /v1/health
+apimap endpoint list --target production-api --status pending
+apimap endpoint export --target production-api --format json
+```
+
+Imports read a local OpenAPI 3.0 or 3.1 JSON/YAML file and preserve provenance when endpoints deduplicate. Imported routes begin pending. Manual registration and approval check current scope without contacting the target. See the [inventory guide](docs/ENDPOINT_INVENTORY.md) for path templates, references, metadata reconciliation, and review.
 
 ## Configuration
 

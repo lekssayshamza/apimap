@@ -295,7 +295,7 @@ def create_target_cli() -> typer.Typer:
             str | None, typer.Option(help="Confirm with this target's exact UUID.")
         ] = None,
     ) -> None:
-        """Permanently delete a target and its scope rules."""
+        """Permanently delete a target and its rules, endpoints, and sources."""
         with catalog_command(context) as (catalog, options):
             plan = run(catalog.prepare_deletion(target=target))
             resource_id = confirm_deletion(options, plan, confirm)

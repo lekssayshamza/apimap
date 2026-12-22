@@ -117,6 +117,7 @@ class AuditEventRow(CatalogBase):
     project_id: Mapped[UUID] = mapped_column(Uuid)
     target_id: Mapped[UUID | None] = mapped_column(Uuid)
     rule_id: Mapped[UUID | None] = mapped_column(Uuid)
+    endpoint_id: Mapped[UUID | None] = mapped_column(Uuid)
     action: Mapped[str] = mapped_column(String(40))
     actor_uid: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

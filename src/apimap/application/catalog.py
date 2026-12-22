@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from typing import Self
 from uuid import UUID
 
 from apimap.application.database import configured_database
@@ -42,6 +43,8 @@ class Deletion:
     target: Target | None
     target_count: int
     rule_count: int
+    endpoint_count: int
+    source_count: int
 
     @property
     def resource(self) -> Project | Target:
@@ -69,8 +72,8 @@ class TargetEdit:
         )
 
 
-class Catalog:
-    """Orchestrate catalog operations without holding transactions across CLI prompts."""
+class CatalogSelection:
+    """Resolve the workspace database, project and target consistently across services."""
 
     def __init__(
         self, paths: WorkspacePaths, options: DatabaseOptions, project_override: str | None = None
@@ -80,7 +83,7 @@ class Catalog:
         self._project_override = project_override
 
     @classmethod
-    def from_workspace(cls, project_override: str | None = None) -> "Catalog":
+    def from_workspace(cls, project_override: str | None = None) -> Self:
         paths = resolve_workspace()
         target = configured_database(paths, load_workspace_settings(paths))
         return cls(paths, target.options, project_override)
@@ -129,6 +132,10 @@ class Catalog:
         if active and target.status != Status.ACTIVE:
             raise InputError("The target is archived. Choose an active target for changes.")
         return target
+
+
+class Catalog(CatalogSelection):
+    """Orchestrate catalog operations without holding transactions across CLI prompts."""
 
     async def create_project(
         self, name: str, slug: str | None = None, description: str | None = None
@@ -299,7 +306,7 @@ class Catalog:
                     raise InputError("The target changed. Review the deletion again.")
             if project != plan.project or await repository.dependent_counts(
                 project.id, target_id
-            ) != (plan.target_count, plan.rule_count):
+            ) != (plan.target_count, plan.rule_count, plan.endpoint_count, plan.source_count):
                 raise InputError(
                     "The project or its dependent counts changed. Review the deletion again."
                 )

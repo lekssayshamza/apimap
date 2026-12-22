@@ -144,6 +144,8 @@ Use dependency injection at application boundaries. Avoid a global service locat
 
 The Milestone 2 catalog uses `application.catalog` to coordinate operations, immutable snapshots in `domain.catalog` and `domain.scope`, and an `infrastructure.database` repository to hide SQLAlchemy session and ORM details. `domain.urls` normalizes input using the standard library and IDNA support. Scope preview consumes the same pure evaluator future transport code can call with a policy snapshot. The evaluator accepts URLs as data and opens no network connections. [ADR 0003](adr/0003-catalog-scope.md)
 
+The inventory adds endpoint identity and template-aware scope checks in `domain.endpoints`. `infrastructure.openapi_document` loads a bounded local document and resolves internal JSON Pointers. `infrastructure.openapi` projects the supported operation fields into registrations. The application inventory service extracts operations before opening the write transaction. The SQLAlchemy inventory repository batches endpoint and provenance writes and uses the catalog's project lock, workspace selection, and audit transaction. Manual registration and OpenAPI import feed the same endpoint identity and storage path. [Inventory guide](ENDPOINT_INVENTORY.md)
+
 ## 5. Discovery adapter contract
 
 Each built-in adapter declares:
@@ -244,6 +246,8 @@ Use SQLAlchemy 2.x and Alembic. Separate:
 Repositories should expose use-case-oriented methods rather than generic query builders everywhere. Use explicit transaction boundaries for multi-record operations.
 
 Catalog mutations lock their project while checking lifecycle state, writing related rows, and recording audit events. Scope snapshots use a shared project lock so roots and rules are read together. Edit and deletion confirmations run outside write transactions. The confirming write rechecks the reviewed target state or deletion counts. The current project UUID lives in private workspace configuration and is validated against PostgreSQL when a command uses it.
+
+The inventory enforces project and target ownership through composite foreign keys on endpoints and their sources. Import and endpoint review use separate workflows. Review evaluates current target scope under the same project lock as scope edits, and import leaves review decisions intact. Future HTTP execution must evaluate the concrete URL again at request time.
 
 ## 10. Reporting
 

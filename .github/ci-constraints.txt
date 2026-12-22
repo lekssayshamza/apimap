@@ -93,7 +93,9 @@ python-dotenv==1.2.4
     #   apimap (pyproject.toml)
     #   pydantic-settings
 pyyaml==6.0.5
-    # via pre-commit
+    # via
+    #   apimap (pyproject.toml)
+    #   pre-commit
 rich==15.0.0
     # via
     #   apimap (pyproject.toml)
@@ -107,6 +109,8 @@ sqlalchemy==2.0.59
     #   apimap (pyproject.toml)
     #   alembic
 typer==0.29.5
+    # via apimap (pyproject.toml)
+types-pyyaml==6.0.12.20261220
     # via apimap (pyproject.toml)
 typing-extensions==4.16.0
     # via
