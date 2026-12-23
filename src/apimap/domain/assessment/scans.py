@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
+from apimap.domain.assessment.authentication_details import AuthenticationDetail
 from apimap.domain.assessment.header_details import HeaderDetail, HeaderRemediation
 from apimap.domain.assessment.modules import (
     ApprovedEndpoint,
@@ -40,6 +41,13 @@ class PinnedModule(Record):
     version: Version
     checks: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=64)]
     task_kinds: Annotated[tuple[TaskKind, ...], Field(min_length=1, max_length=2)]
+    max_authentication_profiles: Annotated[int, Field(ge=1, le=16)] | None = Field(
+        default=None, exclude_if=lambda limit: limit is None
+    )
+    # None preserves historical plans whose declarations did not pin this prerequisite.
+    requires_authentication: bool | None = Field(
+        default=None, exclude_if=lambda required: required is None
+    )
 
     @model_validator(mode="after")
     def validate_identity(self) -> "PinnedModule":
@@ -47,6 +55,8 @@ class PinnedModule(Record):
             self.task_kinds
         ):
             raise ValueError("Pinned checks and task kinds must be unique.")
+        if self.requires_authentication is False and self.max_authentication_profiles is not None:
+            raise ValueError("A pinned authentication limit requires authentication.")
         return self
 
 
@@ -75,6 +85,20 @@ class ScanSnapshot(Record):
             set(self.authentication_ids)
         ) != len(self.authentication_ids):
             raise ValueError("Scan endpoint and authentication references must be unique.")
+        for module in self.modules:
+            limit = module.max_authentication_profiles
+            if limit is not None and not 1 <= len(self.authentication_ids) <= limit:
+                requirement = "exactly one" if limit == 1 else f"between 1 and {limit}"
+                noun = "profile" if limit == 1 else "profiles"
+                raise ValueError(
+                    f"Module '{module.module_id}' requires {requirement} selected "
+                    f"authentication {noun}."
+                )
+            if module.requires_authentication and not self.authentication_ids:
+                raise ValueError(
+                    f"Module '{module.module_id}' requires at least one selected "
+                    "authentication profile."
+                )
         if len(self.model_dump_json().encode()) > 384 * 1024:
             raise ValueError("The scan configuration snapshot exceeds its storage limit.")
         return self
@@ -95,16 +119,15 @@ class ScanSnapshot(Record):
             declaration = registry.get(selection.module_id)
             if Capability.APPROVED_ENDPOINTS in declaration.capabilities and not endpoint_ids:
                 raise ValueError("A selected assessment module requires approved endpoints.")
-            if Capability.SELECTED_AUTHENTICATION in declaration.capabilities and not (
-                authentication_ids
-            ):
-                raise ValueError("A selected assessment module requires an authentication profile.")
+            declaration.validate_authentication_selection(authentication_ids)
             pinned.append(
                 PinnedModule(
                     module_id=declaration.module_id,
                     version=declaration.version,
                     checks=declaration.checks,
                     task_kinds=declaration.task_kinds,
+                    max_authentication_profiles=declaration.max_authentication_profiles,
+                    requires_authentication=declaration.requires_authentication,
                 )
             )
         return cls(
@@ -430,7 +453,10 @@ class CheckResult(Record):
     severity: Severity | None = None
     confidence: Confidence | None = None
     http_status: Annotated[int, Field(ge=100, le=599)] | None = None
-    detail: HeaderDetail | None = None
+    authenticated_http_status: Annotated[int, Field(ge=100, le=599)] | None = Field(
+        default=None, exclude_if=lambda status: status is None
+    )
+    detail: HeaderDetail | AuthenticationDetail | None = None
     remediation: HeaderRemediation | None = None
     advertised_methods: Annotated[tuple[Method, ...], Field(max_length=9)] = ()
 

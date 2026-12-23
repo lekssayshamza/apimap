@@ -4,7 +4,8 @@ M8A records assessment plans and outcomes. The domain defines immutable module
 declarations, project-owned profiles, scan snapshots, and lifecycle transitions.
 The application builds snapshots from the catalog, approved inventory, authentication
 profile UUIDs, and the controlled registry in one short transaction. The registry
-explicitly includes the HTTP Methods and Security Headers module. Built-in presets are immutable code definitions with empty module lists.
+explicitly includes HTTP Methods and Security Headers and Authentication Access
+Comparison. Built-in presets are immutable code definitions with empty module lists.
 
 The database uses four tables on the existing catalog metadata. Composite foreign
 keys bind scans to targets, tasks to scans and optional endpoints, and checks to
@@ -32,10 +33,22 @@ are unique within a declaration. Options are boolean switches, integers with exp
 endpoint selections checked against the scan snapshot. The registry resolves defaults and rejects unexpected options
 and incompatible module selections.
 
+Declarations may set `max_authentication_profiles` from 1 to 16 only with the
+selected-authentication capability. That capability requires at least one selected
+profile; a maximum of one requires exactly one. Scan creation validates the count
+and pins the limit and capability-derived `requires_authentication` boolean alongside
+the selected UUIDs. A true prerequisite requires references even without a maximum.
+Execution and resume revalidate both properties. A historical missing prerequisite
+pin remains unspecified and is resolved from the validated live declaration solely
+for an in-memory comparison; stored history is preserved. New true and false pins
+make later capability changes detectable through snapshot equality.
+Modules without a limit retain their existing authentication selection behavior.
+
 The HTTP interface takes a concrete, approved endpoint UUID and an optional
 selected authentication UUID. The execution adapter enforces task scope,
 rechecks target and endpoint policy, meters requests and returns safe response
-metadata. Authentication uses a target-bound reference. The interface has no
+metadata, including a redirect boolean without redirect URLs. Authentication uses
+a target-bound reference. The interface has no
 method for credential access. The collector accepts a declared check key,
 a typed result and outcome, and its timestamps. Built-in modules are trusted
 Python code and run in process.
@@ -177,3 +190,11 @@ keep their existing empty selections. The result contract now permits fixed
 safe diagnostic and remediation values and bounded standardized method evidence.
 See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md) for selection, request
 semantics, interpretation limits, and PostgreSQL constraint migration details.
+
+M9B adds `authentication-access-comparison` for active, low-risk endpoint tasks.
+It sends anonymous GET then GET with exactly one selected authentication profile.
+Only direct anonymous 401/403 followed by direct authenticated 2xx passes; all other
+completed comparisons, including any redirected exchange, are inconclusive.
+It never emits findings. Both final statuses and fixed
+explanations use the existing bounded result contract. See the
+[comparison guide](AUTHENTICATION_ACCESS_COMPARISON.md).

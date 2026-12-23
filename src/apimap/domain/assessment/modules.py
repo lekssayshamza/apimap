@@ -119,6 +119,7 @@ class ModuleDeclaration(Record):
     risk: Risk
     task_kinds: Annotated[tuple[TaskKind, ...], Field(min_length=1, max_length=2)]
     capabilities: Annotated[tuple[Capability, ...], Field(max_length=3)] = ()
+    max_authentication_profiles: Annotated[int, Field(ge=1, le=16)] | None = None
     options: Annotated[tuple[Option, ...], Field(max_length=32)] = ()
     checks: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=64)]
 
@@ -140,7 +141,27 @@ class ModuleDeclaration(Record):
             and Capability.SAFE_HTTP not in self.capabilities
         ):
             raise ValueError("Selected authentication requires the safe HTTP capability.")
+        if (
+            self.max_authentication_profiles is not None
+            and Capability.SELECTED_AUTHENTICATION not in self.capabilities
+        ):
+            raise ValueError("An authentication-selection limit requires selected authentication.")
         return self
+
+    @property
+    def requires_authentication(self) -> bool:
+        return Capability.SELECTED_AUTHENTICATION in self.capabilities
+
+    def validate_authentication_selection(self, ids: tuple[UUID, ...]) -> None:
+        limit = self.max_authentication_profiles
+        if limit is not None and not 1 <= len(ids) <= limit:
+            requirement = "exactly one" if limit == 1 else f"between 1 and {limit}"
+            noun = "profile" if limit == 1 else "profiles"
+            raise ValueError(
+                f"Module '{self.module_id}' requires {requirement} selected authentication {noun}."
+            )
+        if self.requires_authentication and not ids:
+            raise ValueError("A selected assessment module requires an authentication profile.")
 
 
 class ModuleRegistry:
@@ -226,6 +247,7 @@ class ResponseMetadata:
     content_type: str | None = None
     https: bool = False
     hsts_host: bool = True
+    redirected: bool = False
 
 
 class SafeHTTP(Protocol):
@@ -262,9 +284,10 @@ class AssessmentModule(Protocol):
 
 def _builtin_registry() -> ModuleRegistry:
     # Registration happens after the contract is initialized.
+    from apimap.assessment.authentication_access import AuthenticationAccessComparisonModule
     from apimap.assessment.http_security import HTTPSecurityModule
 
-    return ModuleRegistry((HTTPSecurityModule(),))
+    return ModuleRegistry((AuthenticationAccessComparisonModule(), HTTPSecurityModule()))
 
 
 BUILTIN_REGISTRY = _builtin_registry()

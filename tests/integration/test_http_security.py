@@ -384,11 +384,15 @@ def test_resume_retains_options_observation_and_avoids_repeating_options(
                         current = await repository.scan(scan.owner, scan.id, lock=True)
                         task = (await repository.tasks(current))[0]
                         before = await repository.check(task, "http-methods")
-                    with _connect(postgres_url) as db:
-                        db.execute(
-                            "UPDATE scan_executions SET owner_token=%s WHERE scan_id=%s",
-                            (uuid4(), scan.id),
-                        )
+
+                    def replace_owner() -> None:
+                        with _connect(postgres_url) as db:
+                            db.execute(
+                                "UPDATE scan_executions SET owner_token=%s WHERE scan_id=%s",
+                                (uuid4(), scan.id),
+                            )
+
+                    await asyncio.to_thread(replace_owner)
                     with pytest.raises(LeaseLost):
                         await work
                     with _connect(postgres_url) as db:
@@ -470,14 +474,14 @@ def test_result_constraint_and_migration_preserve_bounded_evidence(
 
             with pytest.raises(DatabaseError):
                 await downgrade()
-            assert _revision(postgres_url) == "0010_http_accuracy"
+            assert _revision(postgres_url) == "0012_authentication_redirects"
             assert await service.checks(target, scan.id, task.id) == checks
             with _connect(postgres_url) as db:
                 db.execute("DELETE FROM check_executions WHERE scan_id=%s", (scan.id,))
             await downgrade()
             assert _revision(postgres_url) == "0008_execution"
             await upgrade_database(service._options)
-            assert _revision(postgres_url) == "0010_http_accuracy"
+            assert _revision(postgres_url) == "0012_authentication_redirects"
 
     asyncio.run(exercise())
 
@@ -561,7 +565,7 @@ def test_unknown_method_diagnostic_migration_is_additive_and_reversible(
             await service.create_check(setup.target_id, scan.id, task.id, observation)
 
         await upgrade_database(service._options)
-        assert _revision(postgres_url) == "0010_http_accuracy"
+        assert _revision(postgres_url) == "0012_authentication_redirects"
         assert await service.check(setup.target_id, scan.id, task.id, "example-check") == previous
         current = await service.create_check(setup.target_id, scan.id, task.id, observation)
         assert current.observation.status == Outcome.INCONCLUSIVE
@@ -581,7 +585,7 @@ def test_unknown_method_diagnostic_migration_is_additive_and_reversible(
                     )
         with pytest.raises(DatabaseError):
             await downgrade()
-        assert _revision(postgres_url) == "0010_http_accuracy"
+        assert _revision(postgres_url) == "0012_authentication_redirects"
         assert await service.check(setup.target_id, scan.id, task.id, "secondary-check") == current
 
         with _connect(postgres_url) as db:
@@ -590,6 +594,6 @@ def test_unknown_method_diagnostic_migration_is_additive_and_reversible(
         assert _revision(postgres_url) == "0009_http_headers"
         assert await service.check(setup.target_id, scan.id, task.id, "example-check") == previous
         await upgrade_database(service._options)
-        assert _revision(postgres_url) == "0010_http_accuracy"
+        assert _revision(postgres_url) == "0012_authentication_redirects"
 
     asyncio.run(exercise())

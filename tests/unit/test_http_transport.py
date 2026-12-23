@@ -855,6 +855,56 @@ def test_explicit_authentication_headers_only(
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("authenticated", [False, True])
+@pytest.mark.parametrize("redirected", [False, True])
+@pytest.mark.parametrize("inspect_headers", [False, True])
+def test_safe_redirect_metadata_for_both_get_response_types(
+    authenticated: bool,
+    redirected: bool,
+    inspect_headers: bool,
+) -> None:
+    from apimap.domain.authentication import AuthMethod, Credentials
+
+    async def exercise() -> None:
+        hits = []
+
+        async def handler(request: web.Request) -> web.Response:
+            hits.append(request.path)
+            if redirected and request.path == "/":
+                return web.Response(
+                    status=302, headers={"Location": "/private-login?private-query=1"}
+                )
+            return web.Response(status=200)
+
+        async with server(handler) as port:
+            root = f"http://127.0.0.1:{port}/"
+            context, scope = scope_at(root, loopback=True)
+
+            async def load(owner: TargetContext) -> TargetScope:
+                assert owner == context
+                return scope
+
+            client = HTTPTransport(
+                load, limits=TransportLimits(min_host_interval=0), inspect_headers=inspect_headers
+            )
+            result = (
+                await client.get_authenticated(
+                    context, root, Credentials(AuthMethod.BEARER, (("token", "fixture"),))
+                )
+                if authenticated
+                else await client.get(context, root)
+            )
+            if authenticated:
+                assert not hasattr(result, "redirects")
+                if not inspect_headers:
+                    assert "private-login" not in repr(result)
+            assert result.status == 200 and result.error is None
+            assert result.redirected is redirected
+            assert hits == (["/", "/private-login"] if redirected else ["/"])
+
+    asyncio.run(exercise())
+
+
 def test_authenticated_redirect_rejects_other_origin_and_cleartext_dns_name() -> None:
     from apimap.domain.authentication import AuthMethod, Credentials
 

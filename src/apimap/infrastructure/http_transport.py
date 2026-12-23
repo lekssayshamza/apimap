@@ -103,6 +103,10 @@ class TransportResponse:
     duration: float
     error: TransportError | None
 
+    @property
+    def redirected(self) -> bool:
+        return bool(self.redirects)
+
 
 @dataclass(frozen=True)
 class AuthenticationResponse:
@@ -111,6 +115,7 @@ class AuthenticationResponse:
     headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
     content_type: str | None = None
     final_url: str | None = None
+    redirected: bool = False
 
 
 def _credential_headers(credentials: Credentials) -> tuple[tuple[str, str], ...]:
@@ -457,6 +462,7 @@ class HTTPTransport:
             response.headers if self._inspect_headers else (),
             response.content_type if self._inspect_headers else None,
             response.final_url if self._inspect_headers else None,
+            response.redirected,
         )
 
     async def options(

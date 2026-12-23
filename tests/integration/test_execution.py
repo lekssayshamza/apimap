@@ -1,6 +1,7 @@
 """Real PostgreSQL leases, scheduler fencing, cancellation, and recovery."""
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -326,14 +327,19 @@ def test_lease_loss_cancels_work_without_finalizing(
         service = executor(setup, postgres_url, module)
         profile = await service.create_profile(setup.definition)
         scan = await service.create_scan(setup.target_id, profile_id=profile.id)
-        work = asyncio.create_task(service.execute(setup.target_id, scan.id, options=OPTIONS))
-        async with asyncio.timeout(5):
-            while not module.active:
-                await asyncio.sleep(0.01)
+
+        def replace_owner() -> None:
             with _connect(postgres_url) as db:
                 db.execute(
                     "UPDATE scan_executions SET owner_token=%s WHERE scan_id=%s", (uuid4(), scan.id)
                 )
+
+        work = asyncio.create_task(service.execute(setup.target_id, scan.id, options=OPTIONS))
+        async with asyncio.timeout(5):
+            while not module.active:
+                await asyncio.sleep(0.01)
+            # A synchronous UPDATE can wait for a heartbeat commit on this event loop.
+            await asyncio.to_thread(replace_owner)
             with pytest.raises(LeaseLost):
                 await work
         assert module.active == 0
@@ -800,6 +806,31 @@ def test_worker_observes_heartbeat_stop_before_supervisor(
         original_heartbeat = ExecutionRepository.heartbeat
         original_create_check = ExecutionRepository.create_check
         original_transition_task = ExecutionRepository.transition_task
+        original_wait = asyncio.wait
+
+        async def ordered_wait[Result](
+            futures: Iterable[asyncio.Future[Result]],
+            *,
+            timeout: float | None = None,
+            return_when: str = asyncio.ALL_COMPLETED,
+        ) -> tuple[set[asyncio.Future[Result]], set[asyncio.Future[Result]]]:
+            pending = tuple(futures)
+            result = await original_wait(pending, timeout=timeout, return_when=return_when)
+            polling_module = any(
+                isinstance(future, asyncio.Task)
+                and future.get_name() == "controlled-assessment-module"
+                for future in pending
+            )
+            if (
+                stage == "task"
+                and polling_module
+                and (cause != "revocation" or initial_check_written.is_set())
+            ):
+                # Let the module attempt its post-stop write before the worker
+                # observes the heartbeat failure and cancels it. Revocation's
+                # initial check must commit before this gate is enabled.
+                await after_stop_attempted.wait()
+            return result
 
         async def gated_heartbeat(
             repository: ExecutionRepository, owner: TargetContext, scan_id: UUID, seconds: float
@@ -849,10 +880,14 @@ def test_worker_observes_heartbeat_stop_before_supervisor(
         monkeypatch.setattr(ExecutionRepository, "create_check", observe_check)
         monkeypatch.setattr(ExecutionRepository, "transition_task", stage_completion)
         monkeypatch.setattr(HTTPTransport, "_exchange", exchange)
+        monkeypatch.setattr(asyncio, "wait", ordered_wait)
 
         @dataclass
         class ControlledModule(Module):
             async def execute(self, context: ExecutionContext) -> None:
+                current_task = asyncio.current_task()
+                assert current_task is not None
+                current_task.set_name("controlled-assessment-module")
                 self.active += 1
                 try:
                     if cause == "revocation":

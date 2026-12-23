@@ -140,8 +140,22 @@ capability and does not constitute a sandbox.
 Assessment configuration permits switches and bounded integers declared in code.
 Snapshots retain query-free scope roots, normalized rules, and stable IDs. Profile
 names and registered scope paths are public metadata. Check results accept only
-fixed reason codes, ratings, and an optional numeric HTTP status. The application
+fixed reason codes, ratings, and optional numeric HTTP statuses. The application
 and database reject free-form result fields, including headers, cookies, and bodies.
+
+Authentication Access Comparison requires active authorization and exactly one
+selected target-owned authentication profile. It performs anonymous GET followed
+by explicitly authenticated GET through the existing adapter. Its status-only
+results contain fixed explanations and no credential data, profile names, URLs,
+headers, or response content. Two successful responses remain inconclusive; this
+module does not establish authentication bypass or authorization correctness.
+Redirected exchanges are always inconclusive, including anonymous denial followed
+by authenticated success. Modules receive a redirect boolean without redirect
+locations or URLs. Required authentication is pinned separately from selection
+limits; execution validates live declarations for historical missing pins.
+Both exchanges and redirect hops retain durable admission, fencing, cancellation,
+scope, TLS, and credential isolation policies. See the
+[comparison guide](AUTHENTICATION_ACCESS_COMPARISON.md).
 
 ## 7. Evidence and redaction
 

@@ -277,6 +277,7 @@ class _HTTPAdapter:
             response.content_type,
             final_url is not None and final_url.scheme == "https",
             final_url is not None and not final_url.is_ip,
+            response.redirected,
         )
 
 
@@ -313,7 +314,25 @@ class AssessmentExecutor(Assessment):
             configuration.endpoint_ids,
             configuration.authentication_ids,
         )
-        if current != configuration:
+        # Old plans lack the prerequisite pin. Capture above still enforces the
+        # live declaration; compare a temporary projection without rewriting history.
+        comparable = configuration.model_copy(
+            update={
+                "modules": tuple(
+                    module
+                    if module.requires_authentication is not None
+                    else module.model_copy(
+                        update={
+                            "requires_authentication": self._registry.get(
+                                module.module_id
+                            ).requires_authentication
+                        }
+                    )
+                    for module in configuration.modules
+                )
+            }
+        )
+        if current != comparable:
             raise ExecutionDenied("A pinned module version, declaration, or configuration changed.")
         endpoints = await repository.approved_endpoints(scan.owner, configuration.endpoint_ids)
         if len(endpoints) != len(configuration.endpoint_ids) or any(

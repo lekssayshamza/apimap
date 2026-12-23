@@ -164,6 +164,27 @@ See the [execution lifecycle](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).
 
 See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md).
 
+## Milestone 9B — Authentication Access Comparison (complete)
+
+- Built-in active, low-risk endpoint module using anonymous GET followed by GET
+  with exactly one explicitly selected authentication profile.
+- Declaration-level authentication limits are validated before scan creation and
+  pinned for execution and resume; existing modules retain their selection behavior.
+- Conservative status-only comparisons produce passed or inconclusive outcomes,
+  with no findings or claims of authorization correctness.
+- Revision `0011_authentication_comparison` adds bounded authenticated status and
+  fixed diagnostics, preserves M9A results, and guards downgrade against evidence loss.
+- Unit and PostgreSQL tests verify credential isolation, redirects, budgets,
+  cancellation, revocation, fencing, recovery, and completed-check preservation.
+- Verified review corrections make any redirected comparison inconclusive using
+  URL-free boolean metadata and retain both final statuses. Revision
+  `0012_authentication_redirects` adds the fixed diagnostic with guarded downgrade.
+- Snapshots pin the capability-derived authentication prerequisite independently
+  of selection limits. New pins detect declaration changes; historical missing
+  pins receive live validation without rewriting stored snapshots.
+
+See the [comparison guide](AUTHENTICATION_ACCESS_COMPARISON.md).
+
 ## Deferred — Initial assessment modules
 
 Implement one module at a time behind the stable module contract:

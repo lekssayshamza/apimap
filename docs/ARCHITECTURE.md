@@ -175,7 +175,7 @@ Do not let adapter-specific fields leak into the canonical model without an expl
 M8A defines `AssessmentModule` in `domain.assessment.modules`. Trusted built-ins
 are registered explicitly in code. The registry validates declarations and
 configuration, exposes metadata and stable check keys, and lists declarations
-in module ID order. It starts empty. Configuration can only select registered
+in module ID order. Configuration can only select registered
 modules and supply values for their declared options.
 
 An assessment module receives an immutable context with target identity, effective
@@ -185,13 +185,23 @@ with the selected target and endpoint. The context offers a narrowly scoped
 HTTP port, a read-only request budget, a cancellation signal, and a result
 collector. The execution API exposes no database, credential-store, or filesystem
 handles. The HTTP port accepts endpoint IDs and leaves request policy and
-authentication attachment to its future adapter.
+authentication attachment to the execution adapter.
 
 `application.assessment.Assessment` manages project-owned profiles and creates
 scans from a consistent catalog snapshot. The assessment repository records
 validated task transitions and check outcomes under the scan row lock. Results
-use a closed schema with an outcome, reason code, and optional HTTP status.
+use a closed schema with an outcome, reason code, and bounded HTTP status fields.
 Severity and confidence are separately required for finding outcomes.
+
+M9B adds a declaration-level optional authentication-profile maximum, pinned in
+scan snapshots and validated before execution. Its Authentication Access Comparison
+module sends two GET requests through the existing HTTP port, with credentials
+resolved solely by the adapter. Fixed diagnostics and two bounded status fields
+describe observable behavior without asserting authorization correctness.
+The snapshot also pins the capability-derived authentication prerequisite,
+independently of the optional maximum. Historical missing pins receive live
+validation without snapshot mutation. HTTP response metadata exposes a boolean
+for redirects; the comparison cannot pass if either exchange redirected.
 
 See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).
 

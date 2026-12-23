@@ -347,3 +347,25 @@ same bounded result CHECK. All earlier diagnostic values, field restrictions,
 and method-evidence bounds remain valid. Downgrade locks the check table and
 refuses to remove the new diagnostic while any observation uses it. Migration
 0009_http_headers is preserved.
+
+## Authentication comparison observations
+
+Revision `0011_authentication_comparison` extends the existing check-result JSONB
+constraint with an optional numeric `authenticated_http_status` (100–599) and a
+fixed authentication-comparison diagnostic vocabulary. `http_status` remains the
+anonymous status. Results remain JSON objects with an explicit key allowlist and
+the 1,024-byte serialized limit. Existing reason, severity/confidence, and advertised
+method constraints and M9A observations are preserved. An unset authenticated status
+is omitted from serialization. Downgrade takes an exclusive check-table lock and
+refuses while the new field (including null) or any new diagnostic remains; it
+never deletes or rewrites evidence. The module's authentication-selection maximum
+is pinned inside the existing immutable configuration snapshot, without a new table.
+
+Revision `0012_authentication_redirects` adds the fixed redirected-comparison
+diagnostic to the same 1,024-byte CHECK, preserving all previous keys and values.
+Downgrade locks the check table and refuses while that diagnostic is present.
+Redirect URLs and locations are never persisted in check results. No new result
+field is needed: the final statuses and fixed diagnostic retain the safe evidence.
+New scan snapshots pin `requires_authentication` as true or false independently
+of the selection maximum. Historical snapshots omit this pin; execution uses a
+temporary live-validation projection without rewriting the stored JSON.
