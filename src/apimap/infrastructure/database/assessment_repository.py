@@ -3,17 +3,19 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from psycopg import Error as PsycopgError
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from apimap.domain.assessment.execution import LeaseLost
-from apimap.domain.assessment.modules import ApprovedEndpoint
+from apimap.domain.assessment.execution import ExecutionDenied, LeaseLost
+from apimap.domain.assessment.modules import ApprovedEndpoint, Mode
 from apimap.domain.assessment.profiles import CustomProfile, ProfileDefinition, ProfileSettings
 from apimap.domain.assessment.scans import (
+    AuthenticationReferencePin,
     AuthorizationSnapshot,
     CheckExecution,
     CheckObservation,
@@ -26,7 +28,8 @@ from apimap.domain.assessment.scans import (
     ScanTask,
     TaskStatus,
 )
-from apimap.domain.catalog import TargetContext
+from apimap.domain.authentication import AuthMethod
+from apimap.domain.catalog import Project, TargetContext
 from apimap.domain.endpoints import EndpointKey, ReviewStatus
 from apimap.infrastructure.database.assessment_models import (
     AssessmentProfileRow,
@@ -55,14 +58,26 @@ def _profile(row: AssessmentProfileRow) -> CustomProfile:
 
 
 def _scan(row: ScanRow) -> Scan:
+    try:
+        configuration = ScanSnapshot.model_validate_json(json.dumps(row.configuration_snapshot))
+        authorization = AuthorizationSnapshot.model_validate_json(
+            json.dumps(row.authorization_context)
+        )
+    except ValidationError:
+        if "format_version" in row.configuration_snapshot:
+            raise ExecutionDenied("The stored assessment plan or receipt is malformed.") from None
+        raise
+    if configuration.format_version == 2 and (
+        row.mode != configuration.settings.mode
+        or (row.mode == Mode.ACTIVE) != (authorization.active_acknowledged_at is not None)
+    ):
+        raise ExecutionDenied("The stored assessment plan or receipt contradicts the scan mode.")
     return Scan(
         id=row.id,
         owner=TargetContext(row.project_id, row.target_id),
         assessment_profile_id=row.assessment_profile_id,
-        configuration=ScanSnapshot.model_validate_json(json.dumps(row.configuration_snapshot)),
-        authorization=AuthorizationSnapshot.model_validate_json(
-            json.dumps(row.authorization_context)
-        ),
+        configuration=configuration,
+        authorization=authorization,
         created_at=row.created_at,
         status=ScanStatus(row.status),
         started_at=row.started_at,
@@ -117,9 +132,18 @@ async def assessment_transaction(options: DatabaseOptions) -> AsyncIterator["Ass
 
 class AssessmentRepository(CatalogRepository):
     execution_token: UUID | None = None
+    _exclusive_project: UUID | None = None
 
-    async def _assert_execution_owner(self, scan_id: UUID) -> None:
+    async def project(self, identifier: str | UUID, *, write: bool = False) -> Project | None:
+        project = await super().project(identifier, write=write)
+        if write and project is not None:
+            self._exclusive_project = project.id
+        return project
+
+    async def _assert_execution_owner(self, scan_id: UUID, *, required: bool = False) -> None:
         execution = await self._session.get(ScanExecutionRow, scan_id)
+        if required and execution is None:
+            raise LeaseLost("Mutating a V2 scan requires a valid execution lease.")
         if execution is not None:
             now = (await self._session.execute(select(func.clock_timestamp()))).scalar_one()
             if (
@@ -186,7 +210,7 @@ class AssessmentRepository(CatalogRepository):
         row.name = definition.name
         row.description = definition.description
         row.configuration = definition.settings.model_dump(mode="json")
-        row.updated_at = datetime.now(UTC)
+        row.updated_at = max(datetime.now(UTC), row.updated_at + timedelta(microseconds=1))
         await self._flush_profile()
         return _profile(row)
 
@@ -230,10 +254,44 @@ class AssessmentRepository(CatalogRepository):
         if len(rows) != len(ids):
             raise InputError("Scan authentication references must belong to this target.")
 
+    async def authentication_references(
+        self, owner: TargetContext, ids: tuple[UUID, ...]
+    ) -> tuple[AuthenticationReferencePin, ...]:
+        if not ids:
+            return ()
+        rows = await self._session.execute(
+            select(ProfileRow.id, ProfileRow.method, ProfileRow.updated_at)
+            .where(
+                ProfileRow.project_id == owner.project_id,
+                ProfileRow.target_id == owner.target_id,
+                ProfileRow.id.in_(ids),
+            )
+            .order_by(ProfileRow.id)
+        )
+        return tuple(
+            AuthenticationReferencePin(id=id_, method=AuthMethod(method), revision=updated_at)
+            for id_, method, updated_at in rows
+        )
+
     async def create_scan(self, scan: Scan) -> None:
         configuration = ScanSnapshot.model_validate(scan.configuration)
         if configuration.format_version is not None:
-            raise InputError("New scans currently require a V1 assessment snapshot.")
+            raise InputError(
+                "This insertion requires a V1 assessment snapshot. Accept V2 plans explicitly."
+            )
+        scan.verify_authorization_receipt()
+        await self._insert_scan(scan, configuration)
+
+    async def _insert_accepted_plan(self, scan: Scan) -> None:
+        if self._exclusive_project != scan.owner.project_id:
+            raise InputError("Plan acceptance requires the exclusive project lock.")
+        configuration = ScanSnapshot.model_validate(scan.configuration)
+        if configuration.format_version != 2 or scan.status != ScanStatus.CREATED:
+            raise ValueError("Plan acceptance requires a new V2 scan.")
+        scan.verify_authorization_receipt()
+        await self._insert_scan(scan, configuration)
+
+    async def _insert_scan(self, scan: Scan, configuration: ScanSnapshot) -> None:
         self._session.add(
             ScanRow(
                 id=scan.id,
@@ -263,7 +321,9 @@ class AssessmentRepository(CatalogRepository):
         if row is None:
             raise InputError("No such assessment scan on this target.")
         if lock:
-            await self._assert_execution_owner(scan_id)
+            await self._assert_execution_owner(
+                scan_id, required="format_version" in row.configuration_snapshot
+            )
         return row
 
     async def scan(self, owner: TargetContext, scan_id: UUID, *, lock: bool = False) -> Scan:

@@ -1,35 +1,48 @@
 """Manage profiles and assessment history through short catalog transactions."""
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
 from apimap.application.catalog import CatalogSelection
-from apimap.domain.assessment.modules import BUILTIN_REGISTRY, Mode, ModuleRegistry
+from apimap.domain.assessment.modules import BUILTIN_REGISTRY, Mode, ModuleRegistry, canonical_json
 from apimap.domain.assessment.profiles import (
     CustomProfile,
+    ExecutionLimits,
     ProfileDefinition,
+    ProfileSettings,
     builtin_profile,
     copy_builtin,
 )
 from apimap.domain.assessment.scans import (
+    MAX_AUTH_PROFILES,
+    MAX_ENDPOINTS,
+    AuthorizationReceipt,
     AuthorizationSnapshot,
     CheckExecution,
     CheckObservation,
+    ConfirmationMethod,
+    EndpointIdentityPin,
     ErrorCode,
+    ExecutionCeilings,
+    PinnedModule,
+    ProfileSourcePin,
+    ResolvedPlan,
     Scan,
     ScanSnapshot,
     ScanStatus,
     ScanTask,
     ScopeSnapshot,
+    SnapshotReferences,
     TaskStatus,
 )
-from apimap.domain.catalog import Project, TargetContext
-from apimap.domain.endpoints import endpoint_scope
+from apimap.domain.catalog import Project, Status, TargetContext
+from apimap.domain.endpoints import ReviewStatus, endpoint_scope
 from apimap.domain.scope import TargetScope
 from apimap.infrastructure.database.assessment_repository import (
     AssessmentRepository,
@@ -110,6 +123,216 @@ class Assessment(CatalogSelection):
     async def delete_profile(self, profile_id: UUID) -> None:
         async with self._project_operation(write=True) as (repository, project):
             await repository.delete_profile(project.id, profile_id)
+
+    async def resolve_plan(
+        self,
+        target_id: UUID,
+        *,
+        builtin: str | None = None,
+        profile_id: UUID | None = None,
+        endpoint_ids: tuple[UUID, ...] = (),
+        authentication_ids: tuple[UUID, ...] = (),
+    ) -> ResolvedPlan:
+        async with self._project_operation(active=True) as (repository, project):
+            return await self._resolve_plan(
+                repository,
+                project,
+                target_id,
+                builtin,
+                profile_id,
+                endpoint_ids,
+                authentication_ids,
+            )
+
+    async def _resolve_plan(
+        self,
+        repository: AssessmentRepository,
+        project: Project,
+        target_id: UUID,
+        builtin: str | None,
+        profile_id: UUID | None,
+        endpoint_ids: tuple[UUID, ...],
+        authentication_ids: tuple[UUID, ...],
+    ) -> ResolvedPlan:
+        if (builtin is None) == (profile_id is None):
+            raise InputError("Select exactly one built-in or custom assessment profile.")
+        if (
+            len(endpoint_ids) > MAX_ENDPOINTS
+            or len(authentication_ids) > MAX_AUTH_PROFILES
+            or len(set(endpoint_ids)) != len(endpoint_ids)
+            or len(set(authentication_ids)) != len(authentication_ids)
+        ):
+            raise InputError(
+                "Plan endpoint and authentication selections must be unique and bounded."
+            )
+        target = await self._target(repository, project, target_id, active=True)
+        owner = TargetContext(project.id, target.id)
+        profile = (
+            await repository.profile(project.id, profile_id)
+            if profile_id is not None
+            else builtin_profile(builtin or "")
+        )
+        definition_digest = sha256(
+            canonical_json(profile.settings.model_dump(mode="json"))
+        ).hexdigest()
+        resolved = profile.settings.resolved(self._registry)
+        # Materialize all resolved fields even when a source profile uses a V1 default.
+        settings = ProfileSettings(
+            mode=resolved.mode,
+            max_risk=resolved.max_risk,
+            modules=resolved.modules,
+            limits=ExecutionLimits(
+                request_budget=resolved.limits.request_budget,
+                task_request_budget=resolved.limits.task_request_budget,
+                max_concurrency=resolved.limits.max_concurrency,
+            ),
+        )
+        scope = TargetScope(target, project.status, await repository.rules(target))
+        endpoints = await repository.approved_endpoints(owner, endpoint_ids)
+        if len(endpoints) != len(endpoint_ids) or any(
+            not endpoint_scope(scope, endpoint.route).allowed for endpoint in endpoints
+        ):
+            raise InputError(
+                "Plan endpoints must belong to this target, be approved, and be in scope."
+            )
+        authentication = await repository.authentication_references(owner, authentication_ids)
+        if len(authentication) != len(authentication_ids):
+            raise InputError("Plan authentication references must belong to this target.")
+        return ResolvedPlan(
+            project_id=project.id,
+            target_id=target.id,
+            scope=ScopeSnapshot.capture(scope),
+            configuration=ScanSnapshot(
+                format_version=2,
+                profile_name=profile.name,
+                custom_profile_id=profile_id,
+                settings=settings,
+                modules=tuple(
+                    PinnedModule.from_contract(
+                        self._registry.execution_contract(selection.module_id)
+                    )
+                    for selection in settings.modules
+                ),
+                endpoint_ids=endpoint_ids,
+                authentication_ids=authentication_ids,
+                references=SnapshotReferences(
+                    source=ProfileSourcePin(
+                        kind="custom" if isinstance(profile, CustomProfile) else "builtin",
+                        revision=profile.updated_at if isinstance(profile, CustomProfile) else None,
+                        definition_digest=definition_digest,
+                    ),
+                    target_status=Status.ACTIVE,
+                    endpoints=tuple(
+                        EndpointIdentityPin(
+                            id=endpoint.id,
+                            method=endpoint.route.method,
+                            path=endpoint.route.path,
+                            approval=ReviewStatus.APPROVED,
+                        )
+                        for endpoint in endpoints
+                    ),
+                    authentication=authentication,
+                ),
+                ceilings=ExecutionCeilings.capture(settings),
+            ),
+        )
+
+    async def create_scan_from_plan(
+        self,
+        plan: ResolvedPlan,
+        *,
+        confirmed_digest: str,
+        acknowledge_active: bool = False,
+        explicit_flag: bool = False,
+    ) -> Scan:
+        """Accept a reviewed digest from an application or explicit authorization flag."""
+        method = (
+            ConfirmationMethod.EXPLICIT_FLAG
+            if explicit_flag is True
+            else ConfirmationMethod.APPLICATION
+        )
+        return await self._accept_plan(plan, confirmed_digest, acknowledge_active, method)
+
+    async def confirm_plan_interactively(
+        self,
+        plan: ResolvedPlan,
+        review: Callable[[ResolvedPlan], Awaitable[str | None]],
+    ) -> Scan:
+        """Run the operator review outside a transaction and accept its returned digest."""
+        validated = self._validate_plan(plan)
+        digest = await review(validated)
+        if digest is None:
+            raise InputError("Assessment plan was not confirmed.")
+        return await self._accept_plan(
+            validated,
+            digest,
+            validated.configuration.settings.mode == Mode.ACTIVE,
+            ConfirmationMethod.INTERACTIVE,
+        )
+
+    @staticmethod
+    def _validate_plan(plan: ResolvedPlan) -> ResolvedPlan:
+        try:
+            return ResolvedPlan.model_validate(plan)
+        except ValidationError:
+            raise InputError(
+                "The assessment plan is invalid. Resolve and review it again."
+            ) from None
+
+    async def _accept_plan(
+        self,
+        plan: ResolvedPlan,
+        confirmed_digest: str,
+        acknowledge_active: bool,
+        method: ConfirmationMethod,
+    ) -> Scan:
+        reviewed = self._validate_plan(plan)
+        digest = reviewed.digest()
+        if digest != confirmed_digest:
+            raise InputError("Confirmation does not match the reviewed assessment plan digest.")
+        config = reviewed.configuration
+        if (config.settings.mode == Mode.ACTIVE) != (acknowledge_active is True):
+            raise InputError("An active-only acknowledgment is required for active scan plans.")
+        async with self._project_operation(write=True) as (repository, project):
+            if project.id != reviewed.project_id:
+                raise InputError("The reviewed assessment plan belongs to a different project.")
+            try:
+                current = await self._resolve_plan(
+                    repository,
+                    project,
+                    reviewed.target_id,
+                    config.profile_name if config.custom_profile_id is None else None,
+                    config.custom_profile_id,
+                    config.endpoint_ids,
+                    config.authentication_ids,
+                )
+            except (ValueError, InputError):
+                raise InputError(
+                    "The assessment plan is stale. Resolve and review it again."
+                ) from None
+            if current != reviewed:
+                raise InputError("The assessment plan is stale. Resolve and review it again.")
+            now = datetime.now(UTC)
+            scan = Scan(
+                uuid4(),
+                TargetContext(reviewed.project_id, reviewed.target_id),
+                config.custom_profile_id,
+                config,
+                AuthorizationSnapshot(
+                    scope=reviewed.scope,
+                    actor_uid=os.getuid(),
+                    active_acknowledged_at=now if acknowledge_active else None,
+                    receipt=AuthorizationReceipt(
+                        version=1,
+                        method=method,
+                        plan_digest=digest,
+                        accepted_at=now,
+                    ),
+                ),
+                now,
+            )
+            await repository._insert_accepted_plan(scan)
+            return scan
 
     async def create_scan(
         self,

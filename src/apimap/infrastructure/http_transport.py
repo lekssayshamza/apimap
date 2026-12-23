@@ -328,12 +328,14 @@ class HTTPTransport:
         max_total_bytes: int | None = None,
         admit_request: Callable[[], Awaitable[None]] | None = None,
         inspect_headers: bool = False,
+        propagate_scope_errors: bool = False,
     ) -> None:
         if max_total_bytes is not None and (
             type(max_total_bytes) is not int or not 1 <= max_total_bytes <= 8 * 1024 * 1024
         ):
             raise ValueError("The cumulative response-byte budget is outside its supported range.")
         self._inspect_headers = inspect_headers
+        self._propagate_scope_errors = propagate_scope_errors
         self._admit_request = admit_request
         self._byte_budget = _ByteBudget(max_total_bytes) if max_total_bytes is not None else None
         self._byte_lock = asyncio.Lock()
@@ -359,6 +361,8 @@ class HTTPTransport:
             try:
                 scope = await self._load_scope(context)
             except ApimapError:
+                if self._propagate_scope_errors:
+                    raise
                 raise _Failure(TransportError.POLICY_UNAVAILABLE) from None
             target = scope.target
             if (target.project_id, target.id) != (context.project_id, context.target_id):

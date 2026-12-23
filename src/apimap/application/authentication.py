@@ -136,9 +136,9 @@ class Authentication(CatalogSelection):
                 role=new_role,
                 updated_at=datetime.now(UTC),
             )
+            encrypted = None
             if credentials is not None:
                 encrypted = seal(require_key(self._paths), _identity(profile), credentials)
-                await repository.replace_credential(profile, encrypted)
                 repository.audit(
                     "auth.credentials_replaced", project.id, owner.id, profile_id=profile.id
                 )
@@ -150,8 +150,7 @@ class Authentication(CatalogSelection):
                 repository.audit(
                     "auth.metadata_updated", project.id, owner.id, profile_id=profile.id
                 )
-            await repository.update_profile(updated)
-            return updated
+            return await repository.update_profile(updated, encrypted)
 
     async def delete(self, profile_id: UUID) -> None:
         async with auth_transaction(self._options) as repository:

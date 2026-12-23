@@ -2,13 +2,14 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, text
 
 from apimap.domain.authentication import AuthMethod, Profile
-from apimap.domain.catalog import Status, Target
+from apimap.domain.catalog import Status, Target, TargetContext
 from apimap.domain.endpoints import EndpointKey, ReviewStatus
 from apimap.infrastructure.credential_crypto import EncryptedCredential
 from apimap.infrastructure.database.auth_models import CredentialRow, ProfileRow
@@ -126,27 +127,41 @@ class AuthRepository(CatalogRepository):
             )
         )
 
-    async def update_profile(self, profile: Profile) -> None:
+    async def update_profile(
+        self, profile: Profile, encrypted: EncryptedCredential | None = None
+    ) -> Profile:
         row = (
             await self._session.scalars(
-                select(ProfileRow).where(
+                select(ProfileRow)
+                .where(
                     ProfileRow.project_id == profile.project_id,
                     ProfileRow.target_id == profile.target_id,
                     ProfileRow.id == profile.id,
                 )
+                .with_for_update()
             )
         ).one()
         row.name = profile.name
         row.description = profile.description
         row.role = profile.role
-        row.updated_at = profile.updated_at
+        revision = max(profile.updated_at, row.updated_at + timedelta(microseconds=1))
+        row.updated_at = revision
+        if encrypted is not None:
+            credential = await self._credential(
+                TargetContext(profile.project_id, profile.target_id), profile.id
+            )
+            credential.version = encrypted.version
+            credential.nonce = encrypted.nonce
+            credential.ciphertext = encrypted.ciphertext
+            credential.updated_at = revision
+        return replace(profile, updated_at=revision)
 
-    async def _credential(self, profile: Profile) -> CredentialRow:
+    async def _credential(self, owner: TargetContext, profile_id: UUID) -> CredentialRow:
         row = await self._session.scalar(
             select(CredentialRow).where(
-                CredentialRow.project_id == profile.project_id,
-                CredentialRow.target_id == profile.target_id,
-                CredentialRow.profile_id == profile.id,
+                CredentialRow.project_id == owner.project_id,
+                CredentialRow.target_id == owner.target_id,
+                CredentialRow.profile_id == profile_id,
             )
         )
         if row is None:
@@ -154,15 +169,15 @@ class AuthRepository(CatalogRepository):
         return row
 
     async def encrypted(self, profile: Profile) -> EncryptedCredential:
-        row = await self._credential(profile)
-        return EncryptedCredential(row.version, row.nonce, row.ciphertext)
+        return await self.encrypted_for_owner(
+            TargetContext(profile.project_id, profile.target_id), profile.id
+        )
 
-    async def replace_credential(self, profile: Profile, encrypted: EncryptedCredential) -> None:
-        row = await self._credential(profile)
-        row.version = encrypted.version
-        row.nonce = encrypted.nonce
-        row.ciphertext = encrypted.ciphertext
-        row.updated_at = datetime.now(UTC)
+    async def encrypted_for_owner(
+        self, owner: TargetContext, profile_id: UUID
+    ) -> EncryptedCredential:
+        row = await self._credential(owner, profile_id)
+        return EncryptedCredential(row.version, row.nonce, row.ciphertext)
 
     async def delete_profile(self, profile: Profile) -> None:
         row = (

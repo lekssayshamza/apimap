@@ -69,7 +69,19 @@ class Prepared:
     authentication: UUID
     endpoints: tuple[UUID, ...]
 
-    async def scan(self) -> Scan:
+    async def scan(self, *, modern: bool = False) -> Scan:
+        if modern:
+            plan = await self.service.resolve_plan(
+                self.target,
+                profile_id=self.profile,
+                endpoint_ids=self.endpoints,
+                authentication_ids=(self.authentication,),
+            )
+            return await self.service.create_scan_from_plan(
+                plan,
+                confirmed_digest=plan.digest(),
+                acknowledge_active=True,
+            )
         return await self.service.create_scan(
             self.target,
             profile_id=self.profile,
@@ -375,7 +387,17 @@ def test_changed_authentication_requirement_invalidates_unbounded_declaration(
             }
         )
         ready.service._registry = ModuleRegistry((module,))
-        scan = await ready.scan()
+        plan = await ready.service.resolve_plan(
+            ready.target,
+            profile_id=ready.profile,
+            endpoint_ids=ready.endpoints,
+            authentication_ids=(ready.authentication,),
+        )
+        scan = await ready.service.create_scan_from_plan(
+            plan,
+            confirmed_digest=plan.digest(),
+            acknowledge_active=True,
+        )
         assert scan.configuration.modules[0].requires_authentication is initial_required
         module.declaration = module.declaration.model_copy(
             update={
@@ -531,12 +553,14 @@ def test_transport_failure_on_either_exchange_is_an_error(
 @pytest.mark.parametrize(
     ("budget", "task_budget", "redirect"), [(1, 20, False), (20, 1, False), (3, 20, True)]
 )
+@pytest.mark.parametrize("modern", [False, True])
 def test_budgets_prevent_incomplete_comparisons(
     setup: AssessmentSetup,
     postgres_url: URL,
     budget: int,
     task_budget: int,
     redirect: bool,
+    modern: bool,
 ) -> None:
     async def exercise() -> None:
         hits = []
@@ -549,7 +573,7 @@ def test_budgets_prevent_incomplete_comparisons(
 
         async with server(handler) as root:
             ready = await prepare(setup, postgres_url, root, budget=budget, task_budget=task_budget)
-            scan = await ready.scan()
+            scan = await ready.scan(modern=modern)
             await ready.service.execute(ready.target, scan.id, options=OPTIONS)
             (task,) = await ready.service.tasks(ready.target, scan.id)
             (check,) = await ready.service.checks(ready.target, scan.id, task.id)
@@ -565,11 +589,13 @@ def test_budgets_prevent_incomplete_comparisons(
 
 
 @pytest.mark.parametrize("cause", ["cancel", "revoke", "lease", "profile-deleted"])
+@pytest.mark.parametrize("modern", [False, True])
 def test_execution_control_between_requests_preserves_incomplete_work(
     setup: AssessmentSetup,
     postgres_url: URL,
     monkeypatch: pytest.MonkeyPatch,
     cause: str,
+    modern: bool,
 ) -> None:
     async def exercise() -> None:
         between, release = asyncio.Event(), asyncio.Event()
@@ -592,7 +618,7 @@ def test_execution_control_between_requests_preserves_incomplete_work(
 
         async with server(handler) as root:
             ready = await prepare(setup, postgres_url, root)
-            scan = await ready.scan()
+            scan = await ready.scan(modern=modern)
             work = asyncio.create_task(
                 ready.service.execute(ready.target, scan.id, options=OPTIONS)
             )

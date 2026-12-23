@@ -18,28 +18,33 @@ from apimap.domain.assessment.execution import (
     HTTPExecutionError,
     LeaseLost,
 )
+from apimap.domain.assessment.legacy_contracts import legacy_contract
 from apimap.domain.assessment.modules import (
     ApprovedEndpoint,
     Capability,
+    ExecutionContract,
     ResponseMetadata,
     TaskKind,
 )
 from apimap.domain.assessment.scans import (
+    ASSESSMENT_HTTP_POLICY,
     CheckObservation,
+    EndpointIdentityPin,
     ErrorCode,
+    ExecutionCeilings,
     ExecutionContext,
     Scan,
-    ScanSnapshot,
     ScanStatus,
     ScanTask,
     ScopeSnapshot,
     TaskStatus,
+    task_key,
 )
 from apimap.domain.catalog import TargetContext
-from apimap.domain.endpoints import Method, endpoint_scope
+from apimap.domain.endpoints import Method, ReviewStatus, endpoint_scope
 from apimap.domain.scope import TargetScope
 from apimap.domain.urls import parse_url
-from apimap.infrastructure.credential_crypto import require_key, unseal
+from apimap.infrastructure.credential_crypto import CredentialIdentity, require_key, unseal
 from apimap.infrastructure.database.auth_repository import auth_transaction
 from apimap.infrastructure.database.execution_repository import (
     ExecutionRepository,
@@ -48,12 +53,24 @@ from apimap.infrastructure.database.execution_repository import (
 from apimap.infrastructure.http_transport import (
     AuthenticationResponse,
     HTTPTransport,
+    TransportError,
     TransportLimits,
     TransportResponse,
 )
-from apimap.shared.exceptions import DatabaseError, InputError
+from apimap.shared.exceptions import ConfigurationError, DatabaseError, InputError
 
 _DEFAULT_OPTIONS = ExecutionOptions()
+_ASSESSMENT_TRANSPORT = TransportLimits(
+    request_budget=ASSESSMENT_HTTP_POLICY.max_hops,
+    max_concurrency=1,
+    max_redirects=ASSESSMENT_HTTP_POLICY.max_redirects,
+    connect_timeout=ASSESSMENT_HTTP_POLICY.connect_timeout_ms / 1000,
+    total_timeout=ASSESSMENT_HTTP_POLICY.exchange_timeout_ms / 1000,
+    min_host_interval=ASSESSMENT_HTTP_POLICY.min_host_interval_ms / 1000,
+    max_response_bytes=ASSESSMENT_HTTP_POLICY.max_response_bytes,
+    max_header_bytes=ASSESSMENT_HTTP_POLICY.max_header_bytes,
+    max_headers=ASSESSMENT_HTTP_POLICY.max_headers,
+)
 
 
 class _ExecutionStop:
@@ -124,7 +141,7 @@ class _Pacing:
     async def wait(self) -> None:
         async with self._lock:
             await asyncio.sleep(max(0, self._next - monotonic()))
-            self._next = monotonic() + 0.25
+            self._next = monotonic() + _ASSESSMENT_TRANSPORT.min_host_interval
 
 
 class _HTTP:
@@ -173,6 +190,7 @@ class _HTTPAdapter:
         options: bool = False,
     ) -> ResponseMetadata:
         self.cancel.check()
+        references = self.scan.configuration.references
         declaration = self.engine._registry.get(self.task.module.module_id)
         if Capability.SAFE_HTTP not in declaration.capabilities:
             raise ExecutionDenied("This module has no HTTP capability.")
@@ -197,7 +215,10 @@ class _HTTPAdapter:
             await self.pacing.wait()
             self.cancel.check()
             async with self.engine._transaction(
-                self.scan.owner, self.token, self.cancel
+                self.scan.owner,
+                self.token,
+                self.cancel,
+                fence=self.scan.id if references is not None else None,
             ) as repository:
                 await self.engine._validate(repository, self.scan, self.token)
                 scan_left, task_left = await repository.reserve_request(
@@ -207,24 +228,47 @@ class _HTTPAdapter:
 
         profile_revision = None
         credentials = None
-        if authentication_id is not None:
-            async with auth_transaction(self.engine._options) as repository:
+        if authentication_id is not None and references is not None:
+            async with self.engine._transaction(
+                self.scan.owner,
+                self.token,
+                self.cancel,
+                fence=self.scan.id,
+            ) as repository:
+                await self.engine._validate(repository, self.scan, self.token)
+                pin = next(pin for pin in references.authentication if pin.id == authentication_id)
+                identity = CredentialIdentity(
+                    self.scan.owner.project_id, self.scan.owner.target_id, pin.id, pin.method
+                )
+                try:
+                    encrypted = await repository.encrypted_for_reference(self.scan.owner, pin)
+                    await repository.control(self.scan.owner, self.scan.id)
+                    self.cancel.check()
+                    credentials = unseal(require_key(self.engine._paths), identity, encrypted)
+                except ConfigurationError:
+                    raise ExecutionDenied(
+                        "A pinned authentication profile is unavailable."
+                    ) from None
+        elif authentication_id is not None:
+            async with auth_transaction(self.engine._options) as auth_repository:
                 auth = Authentication(self.engine._paths, self.engine._options)
-                project = await auth._project(repository, self.scan.owner.project_id, active=True)
+                project = await auth._project(
+                    auth_repository, self.scan.owner.project_id, active=True
+                )
                 profile = await auth._profile(
-                    repository, project, str(authentication_id), str(self.scan.owner.target_id)
+                    auth_repository, project, str(authentication_id), str(self.scan.owner.target_id)
                 )
                 profile_revision = profile.updated_at
                 credentials = unseal(
                     require_key(self.engine._paths),
                     _identity(profile),
-                    await repository.encrypted(profile),
+                    await auth_repository.encrypted(profile),
                 )
 
         async def load_scope(owner: TargetContext) -> TargetScope:
             async with self.engine._transaction(owner, self.token, self.cancel) as repository:
                 scope, _ = await self.engine._validate(repository, self.scan, self.token)
-            if authentication_id is not None:
+            if authentication_id is not None and references is None:
                 async with auth_transaction(self.engine._options) as auth_repository:
                     auth = Authentication(self.engine._paths, self.engine._options)
                     project = await auth._project(auth_repository, owner.project_id, active=True)
@@ -239,9 +283,10 @@ class _HTTPAdapter:
 
         transport = HTTPTransport(
             load_scope,
-            limits=TransportLimits(request_budget=4, max_concurrency=1),
+            limits=_ASSESSMENT_TRANSPORT,
             admit_request=admit,
             inspect_headers=True,
+            propagate_scope_errors=references is not None,
             allow_url=lambda target, url: url.origin == target.root.origin,
         )
         url = self.scan.authorization.scope.root
@@ -254,6 +299,16 @@ class _HTTPAdapter:
             response = await transport.get(self.scan.owner, url)
         else:
             response = await transport.get_authenticated(self.scan.owner, url, credentials)
+        if references is not None:
+            async with self.engine._transaction(
+                self.scan.owner,
+                self.token,
+                self.cancel,
+                fence=self.scan.id,
+            ) as repository:
+                await self.engine._validate(repository, self.scan, self.token)
+            if response.error in (TransportError.POLICY_UNAVAILABLE, TransportError.SCOPE_DENIED):
+                raise ExecutionDenied("Assessment HTTP is outside the current target policy.")
         if response.error is not None or response.status is None:
             raise HTTPExecutionError(
                 "The centralized HTTP transport rejected or failed the request."
@@ -286,13 +341,20 @@ class AssessmentExecutor(Assessment):
 
     @asynccontextmanager
     async def _transaction(
-        self, owner: TargetContext, token: UUID | None, cancel: _ExecutionStop | None = None
+        self,
+        owner: TargetContext,
+        token: UUID | None,
+        cancel: _ExecutionStop | None = None,
+        *,
+        fence: UUID | None = None,
     ) -> AsyncIterator[ExecutionRepository]:
         async with execution_transaction(self._options, token) as repository:
             await self._project(repository, owner.project_id)
             if cancel is not None:
                 cancel.check()
             yield repository
+            if fence is not None:
+                await repository.control(owner, fence)
             if cancel is not None:
                 cancel.check()
 
@@ -300,34 +362,60 @@ class AssessmentExecutor(Assessment):
         self, repository: ExecutionRepository, scan: Scan, token: UUID
     ) -> tuple[TargetScope, tuple[ApprovedEndpoint, ...]]:
         await repository.control(scan.owner, scan.id)
-        project = await self._project(repository, scan.owner.project_id, active=True)
-        target = await self._target(repository, project, scan.owner.target_id, active=True)
-        scope = TargetScope(target, project.status, await repository.rules(target))
+        try:
+            project = await self._project(repository, scan.owner.project_id, active=True)
+            target = await self._target(repository, project, scan.owner.target_id, active=True)
+            scope = TargetScope(target, project.status, await repository.rules(target))
+            return scope, await self._validate_references(repository, scan, scope)
+        except ExecutionDenied:
+            raise
+        except (ValueError, InputError):
+            raise ExecutionDenied(
+                "Assessment execution failed current authorization or policy."
+            ) from None
+
+    def _contracts(self, scan: Scan) -> tuple[ExecutionContract, ...]:
+        configuration = scan.configuration
+        contracts = []
+        for module in configuration.modules:
+            if configuration.format_version == 2:
+                contract = module.execution_contract()
+            else:
+                legacy = legacy_contract(module.module_id, module.version)
+                if legacy is None:
+                    raise ExecutionDenied(
+                        "No verified contract is available for this historical module."
+                    )
+                contract = legacy.contract
+                # A missing V1 prerequisite means historically anonymous, only for comparison.
+                if (
+                    module.checks != contract.checks
+                    or module.task_kinds != contract.task_kinds
+                    or bool(module.requires_authentication) != contract.requires_authentication
+                    or module.max_authentication_profiles != contract.max_authentication_profiles
+                ):
+                    raise ExecutionDenied(
+                        "A historical module pin differs from its released declaration."
+                    )
+            current = self._registry.execution_contract(module.module_id)
+            if current.canonical_bytes() != contract.canonical_bytes():
+                raise ExecutionDenied("A pinned assessment module contract changed.")
+            contracts.append(contract)
+        return tuple(contracts)
+
+    async def _validate_references(
+        self, repository: ExecutionRepository, scan: Scan, scope: TargetScope
+    ) -> tuple[ApprovedEndpoint, ...]:
+        try:
+            scan.verify_authorization_receipt()
+        except ValueError:
+            raise ExecutionDenied(
+                "The assessment plan receipt is missing, invalid or mismatched."
+            ) from None
         if ScopeSnapshot.capture(scope) != scan.authorization.scope:
             raise ExecutionDenied("The target scope changed. Create a newly authorized scan.")
         configuration = scan.configuration
-        current = ScanSnapshot.capture(
-            configuration.profile_name,
-            configuration.custom_profile_id,
-            configuration.settings,
-            self._registry,
-            configuration.endpoint_ids,
-            configuration.authentication_ids,
-        )
-        # Missing legacy pins mean historically anonymous. Capture above still
-        # validates the live declaration; never infer historical prerequisites from it.
-        comparable = configuration.model_copy(
-            update={
-                "modules": tuple(
-                    module
-                    if module.requires_authentication is not None
-                    else module.model_copy(update={"requires_authentication": False})
-                    for module in configuration.modules
-                )
-            }
-        )
-        if current != comparable:
-            raise ExecutionDenied("A pinned module version, declaration, or configuration changed.")
+        contracts = self._contracts(scan)
         endpoints = await repository.approved_endpoints(scan.owner, configuration.endpoint_ids)
         if len(endpoints) != len(configuration.endpoint_ids) or any(
             not endpoint_scope(scope, endpoint.route).allowed for endpoint in endpoints
@@ -335,14 +423,37 @@ class AssessmentExecutor(Assessment):
             raise ExecutionDenied(
                 "A selected endpoint is unavailable, unapproved, or outside scope."
             )
-        for selection in configuration.settings.modules:
-            self._registry.selected_endpoints(
-                selection.module_id, selection.configuration, endpoints
+        references = configuration.references
+        if references is not None:
+            if references.endpoints != tuple(
+                EndpointIdentityPin(
+                    id=endpoint.id,
+                    method=endpoint.route.method,
+                    path=endpoint.route.path,
+                    approval=ReviewStatus.APPROVED,
+                )
+                for endpoint in endpoints
+            ):
+                raise ExecutionDenied("A pinned endpoint changed.")
+            if references.authentication != await repository.authentication_references(
+                scan.owner, configuration.authentication_ids
+            ):
+                raise ExecutionDenied("A pinned authentication reference or revision changed.")
+            if configuration.ceilings != ExecutionCeilings.capture(configuration.settings):
+                raise ExecutionDenied("The pinned assessment execution policy changed.")
+        else:
+            await repository.validate_authentication_selection(
+                scan.owner, configuration.authentication_ids
             )
-        await repository.validate_authentication_selection(
-            scan.owner, configuration.authentication_ids
-        )
-        return scope, endpoints
+        for contract, selection in zip(contracts, configuration.settings.modules, strict=True):
+            if (
+                configuration.settings.mode not in contract.modes
+                or contract.risk > configuration.settings.max_risk
+                or (Capability.APPROVED_ENDPOINTS in contract.capabilities and not endpoints)
+            ):
+                raise ExecutionDenied("A module is incompatible with the pinned assessment policy.")
+            contract.selected_endpoints(selection.configuration, endpoints)
+        return endpoints
 
     async def cancel(self, target_id: UUID, scan_id: UUID, *, revoke: bool = False) -> None:
         scan = await self.scan(target_id, scan_id)
@@ -350,10 +461,18 @@ class AssessmentExecutor(Assessment):
             await repository.request_stop(scan.owner, scan_id, revoke=revoke)
 
     async def _finish(
-        self, scan: Scan, token: UUID, status: ScanStatus, error: ErrorCode | None = None
+        self,
+        scan: Scan,
+        token: UUID,
+        status: ScanStatus,
+        error: ErrorCode | None = None,
+        *,
+        record_cancellation: bool = False,
     ) -> None:
         async with self._transaction(scan.owner, token) as repository:
             current = await repository.scan(scan.owner, scan.id, lock=True)
+            if record_cancellation:
+                await repository.record_execution_cancellation(scan.owner, scan.id)
             if current.status == ScanStatus.INTERRUPTED:
                 current = await repository.resume(scan.owner, scan.id)
             if current.status == ScanStatus.RUNNING:
@@ -383,6 +502,10 @@ class AssessmentExecutor(Assessment):
         )
         if scan.status not in eligible:
             raise InputError("This scan is ineligible for the requested execution operation.")
+        ceilings = scan.configuration.ceilings
+        fence = scan.id if ceilings is not None else None
+        if ceilings is not None and options.max_concurrency < ceilings.max_concurrency:
+            raise ExecutionDenied("Execution cannot honor the accepted plan's concurrency ceiling.")
         token = uuid4()
         async with self._transaction(scan.owner, token) as repository:
             await repository.acquire(scan.owner, scan.id, options.lease_seconds)
@@ -390,7 +513,7 @@ class AssessmentExecutor(Assessment):
         heartbeat: asyncio.Task[None] | None = None
         work: asyncio.Task[None] | None = None
         try:
-            async with self._transaction(scan.owner, token) as repository:
+            async with self._transaction(scan.owner, token, fence=fence) as repository:
                 if resume:
                     scan = await repository.recover(scan.owner, scan.id)
                 await self._validate(repository, scan, token)
@@ -410,7 +533,7 @@ class AssessmentExecutor(Assessment):
             if heartbeat in done:
                 await heartbeat
             await work
-            async with self._transaction(scan.owner, token, cancel) as repository:
+            async with self._transaction(scan.owner, token, cancel, fence=fence) as repository:
                 await self._validate(repository, scan, token)
                 await repository.transition_scan(scan.owner, scan.id, ScanStatus.COMPLETED, None)
         except asyncio.CancelledError:
@@ -419,8 +542,7 @@ class AssessmentExecutor(Assessment):
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
             with suppress(InputError, DatabaseError):
-                await self.cancel(target_id, scan_id)
-                await self._finish(scan, token, ScanStatus.CANCELLED)
+                await self._finish(scan, token, ScanStatus.CANCELLED, record_cancellation=True)
             raise
         except LeaseLost:
             raise
@@ -430,12 +552,14 @@ class AssessmentExecutor(Assessment):
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
             await self._finish(scan, token, ScanStatus.CANCELLED)
-        except (InputError, ValueError):
+        except (InputError, ValueError) as error:
             cancel.shutdown()
             if work is not None:
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
             await self._finish(scan, token, ScanStatus.FAILED, ErrorCode.POLICY)
+            if isinstance(error, ExecutionDenied):
+                raise
             raise ExecutionDenied(
                 "Assessment execution failed current authorization or policy."
             ) from None
@@ -473,15 +597,16 @@ class AssessmentExecutor(Assessment):
     ) -> None:
         async with self._transaction(scan.owner, token, cancel) as repository:
             _, endpoints = await self._validate(repository, scan, token)
-        for module in scan.configuration.modules:
-            selection = next(
-                selection
-                for selection in scan.configuration.settings.modules
-                if selection.module_id == module.module_id
-            )
-            selected_ids = self._registry.selected_endpoints(
-                module.module_id, selection.configuration, endpoints
-            )
+        configuration = scan.configuration
+        modern = configuration.format_version == 2
+        expected: set[str] = set()
+        for module, contract, selection in zip(
+            configuration.modules,
+            self._contracts(scan),
+            configuration.settings.modules,
+            strict=True,
+        ):
+            selected_ids = contract.selected_endpoints(selection.configuration, endpoints)
             subjects: tuple[UUID | None, ...] = ()
             if TaskKind.TARGET in module.task_kinds:
                 subjects += (None,)
@@ -489,30 +614,35 @@ class AssessmentExecutor(Assessment):
                 subjects += selected_ids
             for endpoint in subjects:
                 cancel.check()
-                async with self._transaction(scan.owner, token, cancel) as repository:
-                    await repository.control(scan.owner, scan.id)
+                async with self._transaction(
+                    scan.owner, token, cancel, fence=scan.id if modern else None
+                ) as repository:
+                    if modern:
+                        await self._validate(repository, scan, token)
+                        expected.add(task_key(module, endpoint))
+                    else:
+                        await repository.control(scan.owner, scan.id)
                     await repository.create_task(scan.owner, scan.id, module.module_id, endpoint)
         async with self._transaction(scan.owner, token, cancel) as repository:
-            tasks = iter(await repository.tasks(scan))
+            tasks = await repository.tasks(scan)
+        if modern and {task.key for task in tasks} != expected:
+            raise ExecutionDenied("The persisted work does not match the accepted assessment plan.")
+        pending = iter(task for task in tasks if task.status == TaskStatus.PENDING)
 
-        concurrency = min(
-            options.max_concurrency, scan.configuration.settings.limits.max_concurrency
+        concurrency = (
+            configuration.ceilings.max_concurrency
+            if configuration.ceilings is not None
+            else min(options.max_concurrency, configuration.settings.limits.max_concurrency)
         )
         http_slots = asyncio.Semaphore(concurrency)
         pacing = _Pacing()
 
         async def worker() -> None:
-            for task in tasks:
+            for task in pending:
                 cancel.check()
-                if task.status == TaskStatus.PENDING:
-                    await self._run_task(scan, task, token, cancel, http_slots, pacing)
+                await self._run_task(scan, task, token, cancel, http_slots, pacing)
 
-        workers = [
-            asyncio.create_task(worker())
-            for _ in range(
-                min(options.max_concurrency, scan.configuration.settings.limits.max_concurrency)
-            )
-        ]
+        workers = [asyncio.create_task(worker()) for _ in range(concurrency)]
         try:
             await asyncio.gather(*workers)
         finally:
@@ -529,7 +659,9 @@ class AssessmentExecutor(Assessment):
         http_slots: asyncio.Semaphore,
         pacing: _Pacing,
     ) -> None:
-        async with self._transaction(scan.owner, token, cancel) as repository:
+        modern = scan.configuration.format_version == 2
+        fence = scan.id if modern else None
+        async with self._transaction(scan.owner, token, cancel, fence=fence) as repository:
             _, endpoints = await self._validate(repository, scan, token)
             task = await repository.transition_task(
                 scan.owner, scan.id, task.id, TaskStatus.RUNNING, None
@@ -538,7 +670,19 @@ class AssessmentExecutor(Assessment):
         completed = tuple(check.observation.check_key for check in checks)
         collector = _Collector(task, completed)
         declaration = self._registry.get(task.module.module_id)
+        selection = next(
+            selection
+            for selection in scan.configuration.settings.modules
+            if selection.module_id == task.module.module_id
+        )
         permitted = endpoints if Capability.APPROVED_ENDPOINTS in declaration.capabilities else ()
+        if modern:
+            selected_ids = set(
+                task.module.execution_contract().selected_endpoints(
+                    selection.configuration, endpoints
+                )
+            )
+            permitted = tuple(endpoint for endpoint in permitted if endpoint.id in selected_ids)
         auth_ids = (
             scan.configuration.authentication_ids
             if (Capability.SELECTED_AUTHENTICATION in declaration.capabilities)
@@ -550,7 +694,9 @@ class AssessmentExecutor(Assessment):
                 scan.configuration.settings.limits.task_request_budget,
             )
         )
-        adapter = _HTTPAdapter(self, scan, task, endpoints, token, cancel, budget, pacing)
+        adapter = _HTTPAdapter(
+            self, scan, task, permitted if modern else endpoints, token, cancel, budget, pacing
+        )
 
         async def request(
             endpoint_id: UUID, authentication_id: UUID | None, options: bool
@@ -560,11 +706,6 @@ class AssessmentExecutor(Assessment):
             )
 
         http = _HTTP(request, http_slots)
-        selection = next(
-            selection
-            for selection in scan.configuration.settings.modules
-            if selection.module_id == task.module.module_id
-        )
         context = ExecutionContext(
             scan.owner,
             scan.authorization.scope,
@@ -586,16 +727,35 @@ class AssessmentExecutor(Assessment):
             while True:
                 done, _ = await asyncio.wait((module_task,), timeout=0.05)
                 cancel.check()
-                async with self._transaction(scan.owner, token, cancel) as repository:
-                    await repository.control(scan.owner, scan.id)
-                    for key, observation in tuple(collector.pending.items()):
-                        await repository.create_check(scan.owner, scan.id, task.id, observation)
-                        collector.completed.add(key)
-                        del collector.pending[key]
+                if (
+                    modern
+                    and done
+                    and (
+                        module_task.cancelled()
+                        or isinstance(
+                            module_task.exception(),
+                            (ExecutionDenied, LeaseLost, ExecutionCancelled, DatabaseError),
+                        )
+                    )
+                ):
+                    await module_task
+                batch = tuple(collector.pending.items())
+                if batch or not modern:
+                    async with self._transaction(
+                        scan.owner, token, cancel, fence=fence
+                    ) as repository:
+                        if modern:
+                            await self._validate(repository, scan, token)
+                        else:
+                            await repository.control(scan.owner, scan.id)
+                        for key, observation in batch:
+                            await repository.create_check(scan.owner, scan.id, task.id, observation)
+                            collector.completed.add(key)
+                            del collector.pending[key]
                 if done:
                     await module_task
                     break
-        except (LeaseLost, ExecutionCancelled, DatabaseError):
+        except (LeaseLost, ExecutionCancelled, ExecutionDenied, DatabaseError):
             raise
         except BudgetExhausted:
             error = ErrorCode.BUDGET
@@ -607,8 +767,11 @@ class AssessmentExecutor(Assessment):
         finally:
             module_task.cancel()
             await asyncio.gather(module_task, return_exceptions=True)
-        async with self._transaction(scan.owner, token, cancel) as repository:
-            await repository.control(scan.owner, scan.id)
+        async with self._transaction(scan.owner, token, cancel, fence=fence) as repository:
+            if modern:
+                await self._validate(repository, scan, token)
+            else:
+                await repository.control(scan.owner, scan.id)
             await repository.transition_task(
                 scan.owner,
                 scan.id,

@@ -371,3 +371,23 @@ of the selection maximum. Historical snapshots omit this pin; execution projects
 the historical prerequisite as false without rewriting the stored JSON. Current
 declarations still validate references; a current authentication requirement rejects
 such a historical plan even when it already contains authentication profile IDs.
+
+## Reviewed V2 assessment plans
+
+The configuration JSONB stores explicit format version 2, resolved settings,
+module execution contracts, authoritative reference pins, and execution ceilings.
+The authorization JSONB stores the same effective scope and actor fields as V1
+plus a version 1 confirmation receipt. Scan ownership, scope, and the versioned
+canonical configuration together determine the receipt digest.
+
+Plan acceptance holds the exclusive project lock, verifies current references,
+and inserts both JSONB documents in the same transaction. Existing size
+constraints and the snapshot immutability trigger apply. The ordinary V1
+insertion API rejects V2. V2 task and result writes require the existing
+execution lease.
+
+Authentication profile `updated_at` doubles as the V2 revision. Each profile
+update records the later of the observed clock and the previous revision plus
+one microsecond. Metadata updates and credential replacements use the same
+locked transaction. Historical V1 scan and authorization JSON are unchanged.
+This phase requires no schema migration.

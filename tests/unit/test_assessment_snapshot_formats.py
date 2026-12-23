@@ -23,6 +23,7 @@ from apimap.domain.assessment.modules import (
 from apimap.domain.assessment.scans import (
     AuthenticationReferencePin,
     ExecutionContext,
+    ResolvedPlan,
     ScanSnapshot,
 )
 from apimap.domain.authentication import AuthMethod
@@ -221,17 +222,35 @@ def v2() -> dict[str, Any]:
     data: dict[str, Any] = json.loads((FIXTURES / "m9b-v1.json").read_bytes())
     contract = json.loads((FIXTURES / "m9b-contract.json").read_bytes())
     data["format_version"] = 2
+    data["ceilings"] = {
+        "policy_version": 1,
+        **data["settings"]["limits"],
+        "authorization_seconds": 86400,
+        "http": {
+            "max_hops": 4,
+            "max_redirects": 3,
+            "connect_timeout_ms": 5000,
+            "exchange_timeout_ms": 15000,
+            "min_host_interval_ms": 250,
+            "max_response_bytes": 1048576,
+            "max_header_bytes": 4096,
+            "max_headers": 64,
+        },
+    }
     data["modules"][0]["contract"] = {
         key: contract[key]
         for key in ("contract_version", "modes", "risk", "capabilities", "options")
     }
     data["references"] = {
+        "target_status": "active",
         "source": {
             "kind": "custom",
             "definition_digest": "0" * 64,
             "revision": "2026-12-23T01:00:00+01:00",
         },
-        "endpoints": [{"id": data["endpoint_ids"][0], "method": "GET", "path": "/api"}],
+        "endpoints": [
+            {"id": data["endpoint_ids"][0], "method": "GET", "path": "/api", "approval": "approved"}
+        ],
         "authentication": [
             {
                 "id": data["authentication_ids"][0],
@@ -286,6 +305,7 @@ def test_v2_preserves_explicit_false_authentication_pin(v2: dict[str, Any]) -> N
     contract = json.loads((FIXTURES / "m9a-contract.json").read_bytes())
     data["format_version"] = 2
     data["references"] = v2["references"]
+    data["ceilings"] = v2["ceilings"] | data["settings"]["limits"]
     data["modules"][0]["requires_authentication"] = False
     data["modules"][0]["contract"] = {
         key: contract[key]
@@ -306,6 +326,7 @@ def test_invalid_snapshot_format_never_falls_back(v2: dict[str, Any], version: o
 @pytest.mark.parametrize("field", ["references", "contract", "null-references", "null-contract"])
 def test_v1_rejects_modern_fields(v2: dict[str, Any], field: str) -> None:
     del v2["format_version"]
+    del v2["ceilings"]
     if field.endswith("references"):
         del v2["modules"][0]["contract"]
         if field.startswith("null"):
@@ -322,11 +343,15 @@ def test_v1_rejects_modern_fields(v2: dict[str, Any], field: str) -> None:
 @pytest.mark.parametrize(
     "path",
     [
+        ("ceilings",),
+        ("ceilings", "max_concurrency"),
         ("references",),
+        ("references", "target_status"),
         ("references", "source"),
         ("references", "source", "definition_digest"),
         ("references", "source", "revision"),
         ("references", "endpoints"),
+        ("references", "endpoints", 0, "approval"),
         ("references", "authentication"),
         ("references", "authentication", 0, "revision"),
         ("modules", 0, "contract"),
@@ -407,7 +432,12 @@ def test_v2_rejects_duplicates(v2: dict[str, Any], duplicate: str) -> None:
 
 def test_snapshot_size_limits(v2: dict[str, Any]) -> None:
     endpoints = [
-        {"id": str(UUID(int=index + 1)), "method": "GET", "path": "/" + "a" * 1900 + str(index)}
+        {
+            "id": str(UUID(int=index + 1)),
+            "method": "GET",
+            "path": "/" + "a" * 1900 + str(index),
+            "approval": "approved",
+        }
         for index in range(220)
     ]
     v2["references"]["endpoints"] = endpoints[:160]
@@ -580,7 +610,9 @@ def test_v2_endpoint_identity(
         assert EndpointKey.normalize(method, path) == EndpointKey(Method.GET, "/api")
     extra_id = v2["endpoint_ids"][0] if same_id else str(UUID(int=7))
     v2["endpoint_ids"].append(extra_id)
-    v2["references"]["endpoints"].append({"id": extra_id, "method": method, "path": path})
+    v2["references"]["endpoints"].append(
+        {"id": extra_id, "method": method, "path": path, "approval": "approved"}
+    )
     if error is None:
         assert len(ScanSnapshot.model_validate_json(json.dumps(v2)).endpoint_ids) == 2
     else:
@@ -596,7 +628,10 @@ def test_v2_endpoint_identity(
             '"requires_authentication": true',
             '"requires_authentication": false, "\\u0072equires_authentication": true',
         ),
-        ('"task_request_budget": 4', '"task_request_budget": 25, "task_request_budget": 4'),
+        (
+            '"limits": {"request_budget": 4, "task_request_budget": 4',
+            '"limits": {"request_budget": 4, "task_request_budget": 25, "task_request_budget": 4',
+        ),
         ('"path": "/api"', '"path": "/private-marker", "path": "/api"'),
     ],
 )
@@ -664,3 +699,126 @@ def test_invalid_revision_timestamps(v2: dict[str, Any], revision: str, error: s
     v2["references"]["authentication"][0]["revision"] = revision
     with pytest.raises(ValidationError, match=error):
         ScanSnapshot.model_validate_json(json.dumps(v2))
+
+
+def _plan_payload(snapshot: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "project_id": str(UUID(int=17)),
+        "target_id": str(UUID(int=34)),
+        "scope": {
+            "root": "https://example.test/",
+            "include_subdomains": False,
+            "allow_private_networks": False,
+            "allow_loopback": False,
+            "rules": [],
+        },
+        "configuration": snapshot,
+    }
+
+
+def test_plan_canonical_vector_and_wire_round_trip(v2: dict[str, Any]) -> None:
+    plan = ResolvedPlan.model_validate_json(json.dumps(_plan_payload(v2)))
+    expected = (FIXTURES / "m10a-plan-canonical.json").read_bytes().removesuffix(b"\n")
+    assert plan.canonical_bytes() == expected
+    assert plan.digest() == "d64bec4959796a5e17b014ead2bcdc2dfd5be64fb097506f5a5163ec1bb51f29"
+    assert ResolvedPlan.model_validate_json(plan.model_dump_json()) == plan
+    v2["profile_name"] = "Renamed display label"
+    v2["references"]["authentication"][0]["revision"] = "2026-12-22T23:00:00.123456-01:00"
+    v2["modules"][0]["contract"]["capabilities"].reverse()
+    equivalent = ResolvedPlan.model_validate_json(json.dumps(_plan_payload(v2)))
+    assert equivalent.canonical_bytes() == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("project_id",), str(UUID(int=42))),
+        (("target_id",), str(UUID(int=42))),
+        (("scope", "root"), "https://other.example.test/"),
+        (("scope", "allow_private_networks"), True),
+        (("configuration", "settings", "limits", "task_request_budget"), 3),
+        (("configuration", "settings", "limits", "request_budget"), 5),
+        (("configuration", "references", "source", "definition_digest"), "1" * 64),
+        (("configuration", "references", "source", "revision"), "2026-12-24T00:00:00Z"),
+        (("configuration", "references", "authentication", 0, "revision"), "2026-12-24T00:00:00Z"),
+        (("configuration", "references", "authentication", 0, "method"), "basic"),
+        (("configuration", "references", "endpoints", 0, "path"), "/new"),
+        (("configuration", "modules", 0, "version"), "1.0.1"),
+        (("configuration", "modules", 0, "checks"), ["another-check"]),
+        (("configuration", "modules", 0, "contract", "modes"), ["active", "passive"]),
+        (
+            ("configuration", "modules", 0, "contract", "options", 0, "default"),
+            [
+                "00000000-0000-4000-8000-000000000002",
+            ],
+        ),
+        (
+            ("configuration", "settings", "modules", 0, "configuration", 0, "value"),
+            [
+                "00000000-0000-4000-8000-000000000002",
+            ],
+        ),
+    ],
+)
+def test_plan_digest_changes_for_semantic_edits(
+    v2: dict[str, Any], path: tuple[str | int, ...], value: object
+) -> None:
+    data = _plan_payload(v2)
+    original = ResolvedPlan.model_validate_json(json.dumps(data))
+    parent: Any = data
+    for segment in path[:-1]:
+        parent = parent[segment]
+    parent[path[-1]] = value
+    if path[:-1] == ("configuration", "settings", "limits"):
+        v2["ceilings"][path[-1]] = value
+    assert ResolvedPlan.model_validate_json(json.dumps(data)).digest() != original.digest()
+
+
+def test_plan_endpoint_and_authentication_set_order_and_concurrency(v2: dict[str, Any]) -> None:
+    _empty_v2(v2)
+    for index in (3, 4):
+        id_ = str(UUID(int=index))
+        v2["endpoint_ids"].append(id_)
+        v2["authentication_ids"].append(id_)
+        v2["references"]["endpoints"].append(
+            {"id": id_, "method": "GET", "path": f"/{index}", "approval": "approved"}
+        )
+        v2["references"]["authentication"].append(
+            {"id": id_, "method": "bearer", "revision": "2026-12-23T00:00:00Z"}
+        )
+    data = _plan_payload(v2)
+    original = ResolvedPlan.model_validate_json(json.dumps(data))
+    for values in (
+        v2["endpoint_ids"],
+        v2["authentication_ids"],
+        v2["references"]["endpoints"],
+        v2["references"]["authentication"],
+    ):
+        values.reverse()
+    assert ResolvedPlan.model_validate_json(json.dumps(data)) == original
+
+    v2["ceilings"]["max_concurrency"] = 2
+    with pytest.raises(ValidationError, match="effective execution ceilings"):
+        ResolvedPlan.model_validate_json(json.dumps(data))
+    v2["settings"]["limits"]["max_concurrency"] = 2
+    assert ResolvedPlan.model_validate_json(json.dumps(data)).digest() != original.digest()
+
+
+@pytest.mark.parametrize(
+    ("current", "invalid"),
+    [
+        ('"format_version": 2', '"format_version": 1, "format_version": 2'),
+        (
+            '"requires_authentication": true',
+            '"requires_authentication": false, "requires_authentication": true',
+        ),
+        ('"max_risk": 1', '"max_risk": 1.0'),
+    ],
+)
+def test_plan_wire_rejects_duplicate_keys_and_risk_coercion(
+    v2: dict[str, Any], current: str, invalid: str
+) -> None:
+    valid = json.dumps(_plan_payload(v2))
+    assert current in valid
+    with pytest.raises(ValidationError):
+        ResolvedPlan.model_validate_json(valid.replace(current, invalid))

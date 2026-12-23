@@ -34,6 +34,12 @@ type OptionValueV1 = (
 type SettingValue = OptionValueV1
 
 
+def canonical_json(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
+
 class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
 
@@ -271,12 +277,34 @@ class ExecutionContract(ContractDetails):
             option.model_dump(mode="json")
             for option in sorted(self.options, key=lambda option: option.key)
         ]
-        return json.dumps(
-            data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-        ).encode("utf-8")
+        return canonical_json(data)
 
     def fingerprint(self) -> str:
         return sha256(self.canonical_bytes()).hexdigest()
+
+    def selected_endpoints(
+        self, configuration: tuple[Setting, ...], endpoints: tuple["ApprovedEndpoint", ...]
+    ) -> tuple[UUID, ...]:
+        """Validate resolved values and select subjects under the pinned semantics."""
+        settings = {setting.key: setting.value for setting in configuration}
+        if settings.keys() != {option.key for option in self.options} or any(
+            not option.accepts(settings[option.key]) for option in self.options
+        ):
+            raise ValueError("Resolved configuration violates the pinned option schema.")
+        selector = next(
+            (option for option in self.options if option.endpoint_selection is not None), None
+        )
+        if selector is None:
+            return tuple(endpoint.id for endpoint in endpoints)
+        eligible = tuple(
+            endpoint.id for endpoint in endpoints if endpoint.route.method == Method.GET
+        )
+        selected = settings[selector.key]
+        if not isinstance(selected, tuple) or not set(eligible).issuperset(selected):
+            raise ValueError(
+                "Configured endpoints must be approved GET endpoints in the scan snapshot."
+            )
+        return tuple(sorted(selected)) if selected else eligible
 
 
 class ModuleDeclaration(Record):

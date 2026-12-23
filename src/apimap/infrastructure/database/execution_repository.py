@@ -13,14 +13,22 @@ from apimap.domain.assessment.execution import (
     ExecutionDenied,
     LeaseUnavailable,
 )
-from apimap.domain.assessment.scans import Scan, ScanStatus, TaskStatus
+from apimap.domain.assessment.scans import (
+    ASSESSMENT_AUTHORIZATION_SECONDS,
+    AuthenticationReferencePin,
+    Scan,
+    ScanStatus,
+    TaskStatus,
+)
 from apimap.domain.catalog import TargetContext
+from apimap.infrastructure.credential_crypto import EncryptedCredential
 from apimap.infrastructure.database.assessment_models import ScanExecutionRow, ScanRow, ScanTaskRow
 from apimap.infrastructure.database.assessment_repository import (
     AssessmentRepository,
     _scan,
     _task,
 )
+from apimap.infrastructure.database.auth_repository import AuthRepository
 from apimap.infrastructure.database.catalog_repository import catalog_session
 from apimap.infrastructure.database.session import DatabaseOptions
 from apimap.shared.exceptions import InputError
@@ -37,6 +45,12 @@ async def execution_transaction(
 
 
 class ExecutionRepository(AssessmentRepository):
+    async def encrypted_for_reference(
+        self, owner: TargetContext, reference: AuthenticationReferencePin
+    ) -> EncryptedCredential:
+        # The executor has verified the pinned revision in this project-locked transaction.
+        return await AuthRepository(self._session).encrypted_for_owner(owner, reference.id)
+
     async def _control(
         self, owner: TargetContext, scan_id: UUID
     ) -> tuple[ScanRow, ScanExecutionRow]:
@@ -57,7 +71,9 @@ class ExecutionRepository(AssessmentRepository):
                 scan_id=scan_id,
                 project_id=owner.project_id,
                 target_id=owner.target_id,
-                authorization_expires_at=row.created_at + timedelta(hours=24),
+                authorization_expires_at=(
+                    row.created_at + timedelta(seconds=ASSESSMENT_AUTHORIZATION_SECONDS)
+                ),
                 requests_used=0,
             )
             self._session.add(control)
@@ -104,6 +120,12 @@ class ExecutionRepository(AssessmentRepository):
         control = await self.control(owner, scan_id, authorize=False)
         control.owner_token = None
         control.acquired_at = control.heartbeat_at = control.expires_at = None
+
+    async def record_execution_cancellation(self, owner: TargetContext, scan_id: UUID) -> None:
+        control = await self.control(owner, scan_id, authorize=False)
+        control.cancel_requested_at = (
+            await self._session.execute(select(func.clock_timestamp()))
+        ).scalar_one()
 
     async def request_stop(
         self, owner: TargetContext, scan_id: UUID, *, revoke: bool = False
@@ -167,7 +189,7 @@ class ExecutionRepository(AssessmentRepository):
         control = await self.control(owner, scan_id)
         scan = await self.scan(owner, scan_id)
         row = await self._require_task(scan, task_id)
-        limits = scan.configuration.settings.limits
+        limits = scan.configuration.ceilings or scan.configuration.settings.limits
         if scan.status != ScanStatus.RUNNING or row.status != TaskStatus.RUNNING:
             raise ExecutionDenied("HTTP requires a running scan and task.")
         if (

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from hashlib import sha256
 from typing import Annotated, Literal, Protocol, Self
 from uuid import UUID
 
@@ -42,11 +43,12 @@ from apimap.domain.assessment.modules import (
     SnapshotRecord,
     TaskKind,
     Version,
+    canonical_json,
 )
 from apimap.domain.assessment.profiles import ProfileSettings
 from apimap.domain.authentication import AuthMethod
-from apimap.domain.catalog import TargetContext, validate_name
-from apimap.domain.endpoints import MAX_PATH, Method, normalize_endpoint_path
+from apimap.domain.catalog import Status, TargetContext, validate_name
+from apimap.domain.endpoints import MAX_PATH, Method, ReviewStatus, normalize_endpoint_path
 from apimap.domain.scope import Category, Effect, TargetScope, normalize_pattern
 from apimap.domain.urls import parse_url
 
@@ -54,6 +56,9 @@ MAX_ENDPOINTS = 4096
 MAX_AUTH_PROFILES = 16
 MAX_SCOPE_RULES = 128
 MAX_TASK_ATTEMPTS = 16
+ASSESSMENT_CONCURRENCY_LIMIT = 4
+ASSESSMENT_AUTHORIZATION_SECONDS = 24 * 60 * 60
+type PlanDigest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}\z")]
 
 
 class PinnedModule(SnapshotRecord):
@@ -102,6 +107,24 @@ class PinnedModule(SnapshotRecord):
             checks=self.checks,
         )
 
+    @classmethod
+    def from_contract(cls, contract: ExecutionContract) -> Self:
+        return cls(
+            module_id=contract.module_id,
+            version=contract.version,
+            checks=contract.checks,
+            task_kinds=contract.task_kinds,
+            max_authentication_profiles=contract.max_authentication_profiles,
+            requires_authentication=contract.requires_authentication,
+            contract=ContractDetails(
+                contract_version=contract.contract_version,
+                modes=tuple(sorted(contract.modes)),
+                risk=contract.risk,
+                capabilities=tuple(sorted(contract.capabilities)),
+                options=tuple(sorted(contract.options, key=lambda option: option.key)),
+            ),
+        )
+
 
 _SUBMICROSECOND_PRECISION = re.compile(r"[.,][0-9]{7}")
 _AWARE_DATETIME = TypeAdapter(AwareDatetime)
@@ -138,7 +161,7 @@ type RevisionTimestamp = Annotated[
 
 class ProfileSourcePin(SnapshotRecord):
     kind: Literal["builtin", "custom"]
-    definition_digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}\z")]
+    definition_digest: PlanDigest
     revision: RevisionTimestamp | None
 
     @model_validator(mode="after")
@@ -152,6 +175,7 @@ class EndpointIdentityPin(SnapshotRecord):
     id: UUID
     method: Method
     path: Annotated[str, Field(min_length=1, max_length=MAX_PATH)]
+    approval: Literal[ReviewStatus.APPROVED]
 
     @field_validator("path")
     @classmethod
@@ -169,6 +193,7 @@ class AuthenticationReferencePin(SnapshotRecord):
 
 class SnapshotReferences(SnapshotRecord):
     source: ProfileSourcePin
+    target_status: Literal[Status.ACTIVE]
     endpoints: Annotated[tuple[EndpointIdentityPin, ...], Field(max_length=MAX_ENDPOINTS)]
     authentication: Annotated[
         tuple[AuthenticationReferencePin, ...], Field(max_length=MAX_AUTH_PROFILES)
@@ -189,6 +214,52 @@ class SnapshotReferences(SnapshotRecord):
         return tuple(sorted(pins, key=lambda pin: pin.id))
 
 
+class AssessmentHTTPPolicy(SnapshotRecord):
+    max_hops: Annotated[int, Field(ge=1, le=6)]
+    max_redirects: Annotated[int, Field(ge=0, le=5)]
+    connect_timeout_ms: Annotated[int, Field(ge=10, le=30_000)]
+    exchange_timeout_ms: Annotated[int, Field(ge=10, le=120_000)]
+    min_host_interval_ms: Annotated[int, Field(ge=0, le=10_000)]
+    max_response_bytes: Annotated[int, Field(ge=1, le=8 * 1024 * 1024)]
+    max_header_bytes: Annotated[int, Field(ge=256, le=8192)]
+    max_headers: Annotated[int, Field(ge=1, le=128)]
+
+
+ASSESSMENT_HTTP_POLICY = AssessmentHTTPPolicy(
+    max_hops=4,
+    max_redirects=3,
+    connect_timeout_ms=5_000,
+    exchange_timeout_ms=15_000,
+    min_host_interval_ms=250,
+    max_response_bytes=1024 * 1024,
+    max_header_bytes=4096,
+    max_headers=64,
+)
+
+
+class ExecutionCeilings(SnapshotRecord):
+    # Version 1 also identifies the assessment transport's safety rules.
+    policy_version: Annotated[int, Field(ge=1, le=1)]
+    max_concurrency: Annotated[int, Field(ge=1, le=32)]
+    request_budget: Annotated[int, Field(ge=1, le=10_000)]
+    task_request_budget: Annotated[int, Field(ge=1, le=10_000)]
+    authorization_seconds: Annotated[int, Field(ge=1, le=86_400)]
+    http: AssessmentHTTPPolicy
+
+    @classmethod
+    def capture(cls, settings: ProfileSettings) -> Self:
+        return cls(
+            policy_version=1,
+            max_concurrency=min(ASSESSMENT_CONCURRENCY_LIMIT, settings.limits.max_concurrency),
+            request_budget=settings.limits.request_budget,
+            task_request_budget=min(
+                settings.limits.request_budget, settings.limits.task_request_budget
+            ),
+            authorization_seconds=ASSESSMENT_AUTHORIZATION_SECONDS,
+            http=ASSESSMENT_HTTP_POLICY,
+        )
+
+
 class _DuplicateSnapshotKey(ValueError):
     pass
 
@@ -207,6 +278,39 @@ def _is_v2(version: object) -> bool:
     return type(version) is int and version == 2
 
 
+def _check_snapshot_json(
+    title: str, data: str | bytes | bytearray, *, embedded: bool = False
+) -> bool:
+    """Check original object pairs and values that JSON-mode schemas could coerce."""
+    location: tuple[str, ...] = ()
+    try:
+        fields = json.loads(data, object_pairs_hook=_unique_snapshot_object)
+    except _DuplicateSnapshotKey:
+        message = "Assessment snapshot JSON contains duplicate object keys."
+    except (ValueError, RecursionError):
+        message = "Invalid assessment snapshot JSON."
+    else:
+        if embedded and isinstance(fields, dict):
+            location = ("configuration",)
+            fields = fields.get("configuration")
+        if not isinstance(fields, dict) or not _is_v2(fields.get("format_version")):
+            return False
+        settings = fields.get("settings")
+        if (
+            not isinstance(settings, dict)
+            or "max_risk" not in settings
+            or type(settings["max_risk"]) is int
+        ):
+            return True
+        location += ("settings", "max_risk")
+        message = "Snapshot format 2 requires an integer risk ceiling."
+    raise ValidationError.from_exception_data(
+        title,
+        [{"type": "value_error", "loc": location, "input": None, "ctx": {"error": message}}],
+        hide_input=True,
+    ) from None
+
+
 class ScanSnapshot(SnapshotRecord):
     profile_name: str
     custom_profile_id: UUID | None
@@ -220,6 +324,7 @@ class ScanSnapshot(SnapshotRecord):
     references: SnapshotReferences | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    ceilings: ExecutionCeilings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     _validate_name = field_validator("profile_name")(validate_name)
 
@@ -261,54 +366,18 @@ class ScanSnapshot(SnapshotRecord):
         by_alias: bool | None = None,
         by_name: bool | None = None,
     ) -> Self:
-        # Check the original object pairs before Pydantic collapses duplicate keys.
-        # Use the original JSON for Pydantic's strict JSON-mode validation.
-        try:
-            data = json.loads(json_data, object_pairs_hook=_unique_snapshot_object)
-        except _DuplicateSnapshotKey:
-            error = "Assessment snapshot JSON contains duplicate object keys."
-        except (ValueError, RecursionError):
-            error = "Invalid assessment snapshot JSON."
-        else:
-            # Risk is an IntEnum. The JSON decoder accepts bools/floats as enum
-            # values even in strict mode, so check before that coercion.
-            if isinstance(data, dict) and _is_v2(data.get("format_version")):
-                settings = data.get("settings")
-                if (
-                    isinstance(settings, dict)
-                    and "max_risk" in settings
-                    and type(settings["max_risk"]) is not int
-                ):
-                    raise ValidationError.from_exception_data(
-                        cls.__name__,
-                        [
-                            {
-                                "type": "value_error",
-                                "loc": ("settings", "max_risk"),
-                                "input": None,
-                                "ctx": {
-                                    "error": "Snapshot format 2 requires an integer risk ceiling."
-                                },
-                            }
-                        ],
-                        hide_input=True,
-                    )
-                strict = True
-                extra = "forbid"
-                context = _CHECKED_SNAPSHOT_JSON
-            return super().model_validate_json(
-                json_data,
-                strict=strict,
-                extra=extra,
-                context=context,
-                by_alias=by_alias,
-                by_name=by_name,
-            )
-        raise ValidationError.from_exception_data(
-            cls.__name__,
-            [{"type": "value_error", "input": None, "ctx": {"error": error}}],
-            hide_input=True,
-        ) from None
+        if _check_snapshot_json(cls.__name__, json_data):
+            strict = True
+            extra = "forbid"
+            context = _CHECKED_SNAPSHOT_JSON
+        return super().model_validate_json(
+            json_data,
+            strict=strict,
+            extra=extra,
+            context=context,
+            by_alias=by_alias,
+            by_name=by_name,
+        )
 
     @field_validator("format_version", mode="before")
     @classmethod
@@ -353,7 +422,7 @@ class ScanSnapshot(SnapshotRecord):
             if info.mode == "json" and info.context is not _CHECKED_SNAPSHOT_JSON:
                 raise ValueError("Read format 2 JSON with ScanSnapshot.model_validate_json().")
             self._validate_modern_snapshot()
-        elif "references" in self.model_fields_set or any(
+        elif {"references", "ceilings"} & self.model_fields_set or any(
             "contract" in module.model_fields_set for module in self.modules
         ):
             raise ValueError("Execution contracts and references require snapshot format 2.")
@@ -374,6 +443,15 @@ class ScanSnapshot(SnapshotRecord):
         references = self.references
         if references is None:
             raise ValueError("Snapshot format 2 requires complete reference metadata.")
+        limits = self.settings.limits
+        if (
+            self.ceilings is None
+            or self.ceilings.max_concurrency > limits.max_concurrency
+            or self.ceilings.request_budget != limits.request_budget
+            or self.ceilings.task_request_budget
+            != min(limits.request_budget, limits.task_request_budget)
+        ):
+            raise ValueError("Snapshot format 2 requires the effective execution ceilings.")
         if (references.source.kind == "custom") != (self.custom_profile_id is not None):
             raise ValueError("The source kind must match the historical profile reference.")
         if tuple(pin.id for pin in references.endpoints) != self.endpoint_ids:
@@ -446,7 +524,7 @@ class ScanSnapshot(SnapshotRecord):
         raise ValueError("The module is absent from the scan snapshot.")
 
 
-class ScopeEntry(Record):
+class ScopeEntry(SnapshotRecord):
     id: UUID
     category: Category
     effect: Effect
@@ -459,7 +537,7 @@ class ScopeEntry(Record):
         return self
 
 
-class ScopeSnapshot(Record):
+class ScopeSnapshot(SnapshotRecord):
     root: Annotated[str, StringConstraints(min_length=1, max_length=2048)]
     include_subdomains: bool
     allow_private_networks: bool
@@ -496,13 +574,87 @@ class ScopeSnapshot(Record):
         )
 
 
-class AuthorizationSnapshot(Record):
+class ConfirmationMethod(StrEnum):
+    INTERACTIVE = "interactive"
+    EXPLICIT_FLAG = "explicit-flag"
+    APPLICATION = "application"
+
+
+class AuthorizationReceipt(SnapshotRecord):
+    version: Annotated[int, Field(ge=1, le=1)]
+    method: ConfirmationMethod
+    plan_digest: PlanDigest
+    accepted_at: RevisionTimestamp
+
+
+class ResolvedPlan(SnapshotRecord):
+    project_id: UUID
+    target_id: UUID
+    scope: ScopeSnapshot
+    configuration: ScanSnapshot
+
+    @model_validator(mode="after")
+    def require_v2(self) -> Self:
+        if self.configuration.format_version != 2:
+            raise ValueError("Plan acceptance requires an assessment snapshot in format 2.")
+        return self
+
+    @classmethod
+    def model_validate_json(
+        cls,
+        json_data: str | bytes | bytearray,
+        *,
+        strict: bool | None = None,
+        extra: ExtraValues | None = None,
+        context: object = None,
+        by_alias: bool | None = None,
+        by_name: bool | None = None,
+    ) -> Self:
+        _check_snapshot_json(cls.__name__, json_data, embedded=True)
+        return super().model_validate_json(
+            json_data,
+            strict=True,
+            extra="forbid",
+            context=_CHECKED_SNAPSHOT_JSON,
+            by_alias=by_alias,
+            by_name=by_name,
+        )
+
+    def canonical_bytes(self) -> bytes:
+        snapshot = self.configuration
+        configuration = snapshot.model_dump(mode="json")
+        # Custom profiles are identified by UUID. Built-in names are source identifiers.
+        if snapshot.custom_profile_id is not None:
+            configuration.pop("profile_name")
+        configuration["modules"] = [
+            json.loads(module.execution_contract().canonical_bytes()) for module in snapshot.modules
+        ]
+        return canonical_json(
+            {
+                "digest_version": 1,
+                "project_id": str(self.project_id),
+                "target_id": str(self.target_id),
+                "scope": self.scope.model_dump(mode="json"),
+                "configuration": configuration,
+            }
+        )
+
+    def digest(self) -> str:
+        return sha256(self.canonical_bytes()).hexdigest()
+
+
+class AuthorizationSnapshot(SnapshotRecord):
     scope: ScopeSnapshot
     actor_uid: Annotated[int, Field(ge=0, le=2**32 - 1)]
     active_acknowledged_at: AwareDatetime | None
+    receipt: AuthorizationReceipt | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_size(self) -> "AuthorizationSnapshot":
+        if self.receipt is None and "receipt" in self.model_fields_set:
+            raise ValueError("An explicit authorization receipt cannot be null.")
         if len(self.model_dump_json().encode()) > 192 * 1024:
             raise ValueError("The authorization snapshot exceeds its storage limit.")
         return self
@@ -593,6 +745,31 @@ class Scan:
     @property
     def mode(self) -> Mode:
         return self.configuration.settings.mode
+
+    def verify_authorization_receipt(self) -> None:
+        authorization = AuthorizationSnapshot.model_validate(self.authorization)
+        receipt = authorization.receipt
+        if self.configuration.format_version is None:
+            if receipt is not None:
+                raise ValueError("Historical scans cannot contain a plan receipt.")
+            return
+        if (
+            receipt is None
+            or receipt.accepted_at != self.created_at
+            or (
+                self.mode == Mode.ACTIVE
+                and authorization.active_acknowledged_at != receipt.accepted_at
+            )
+        ):
+            raise ValueError("The assessment plan receipt is missing or inconsistent.")
+        plan = ResolvedPlan(
+            project_id=self.owner.project_id,
+            target_id=self.owner.target_id,
+            scope=authorization.scope,
+            configuration=self.configuration,
+        )
+        if receipt.plan_digest != plan.digest():
+            raise ValueError("The assessment authorization receipt does not match its plan.")
 
     def resume(self, now: datetime) -> "Scan":
         if self.status != ScanStatus.INTERRUPTED:

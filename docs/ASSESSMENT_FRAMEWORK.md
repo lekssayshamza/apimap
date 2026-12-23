@@ -81,6 +81,26 @@ to read a consistent target, effective scope, and profile selection, then commit
 a bounded plan and authorization context. The profile UUID in the snapshot is
 historical. The live optional profile reference is cleared on deletion.
 
+### Reviewed V2 plans
+
+The application API separates `resolve_plan()` from `create_scan_from_plan()`.
+Resolution reads current references under a shared project lock and returns a
+frozen `ResolvedPlan`. The review interval holds no transaction. Acceptance
+requires the confirmed digest and an active-mode acknowledgment when applicable.
+It compares the reviewed plan against current references under the exclusive
+project lock and writes the original plan and its receipt in one transaction.
+Resolve and review again if acceptance reports a stale plan.
+
+The digest covers project and target UUIDs, the exact effective scope, profile
+provenance and resolved settings, approved routes, authentication methods and
+revisions, checked module contracts, and execution ceilings. The effective scope
+configuration itself identifies the scope used in the plan. The requested
+settings remain visible alongside the effective concurrency and HTTP limits.
+The receipt qualifies how the plan was confirmed and records its digest and
+acceptance time. Current scope, authorization, and lease ownership still govern
+execution. The CLI and the original `create_scan()` API continue to create V1
+scans in this phase.
+
 ## Lifecycle and identity
 
 Scans advance from `created` to `queued` to `running` to `completed`.
@@ -109,7 +129,9 @@ M8B adds the foreground `AssessmentExecutor` application service and the `scan`
 CLI group. Execution resolves the exact pinned module version, check declaration,
 task kinds, and validated configuration. An empty preset completes with zero tasks.
 A fixed number of asyncio workers consumes tasks in stable task-key order.
-Concurrency is the smaller of the snapshot limit and invocation limit. Each
+V1 concurrency is the smaller of the snapshot limit and invocation limit. V2
+uses its accepted concurrency ceiling and rejects an invocation that cannot
+honor it. Each
 module runs outside database transactions. The collector holds at most one
 observation per declared check and flushes observations during module execution.
 Unexpected module exceptions produce a fixed internal task failure code.
@@ -131,6 +153,17 @@ authorization expiry and revocation, exact effective scope, approved endpoint
 UUIDs, authentication references, and pinned modules. Any scope change requires
 a new authorized scan. The CLI requires `--confirm-authorized` for start and
 resume. The original scope and authorization snapshots remain historical.
+
+V2 also checks the receipt and exact route identities, module contracts, and
+authentication method and revision. The executor checks these before credential
+decryption and HTTP admission, after the exchange, and before writing results or
+completing work. A hop admitted before a concurrent policy change can already be
+in flight. The executor discards its result if policy changed before the next
+validation boundary. Editing an assessment profile after acceptance leaves the
+accepted settings intact. Editing an authentication profile invalidates its V2
+references. Historical V1 execution uses the frozen descriptors for released
+M9A and M9B module versions. Scans with unknown historical contracts remain
+readable.
 
 The HTTP capability accepts selected endpoint UUIDs and selected authentication
 references. The executor supports concrete GET and OPTIONS requests through the existing transport,

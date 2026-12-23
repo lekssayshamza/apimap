@@ -1,6 +1,5 @@
 """Assessment use cases and ownership constraints on PostgreSQL."""
 
-import json
 from asyncio import gather, run
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -27,7 +26,6 @@ from apimap.domain.assessment.scans import (
     ErrorCode,
     Outcome,
     ResultReason,
-    ScanSnapshot,
     ScanStatus,
     TaskStatus,
 )
@@ -194,27 +192,11 @@ def test_scan_insert_validates_snapshot_and_writes_only_v1(
     async def exercise() -> None:
         scan = await setup.service.create_scan(setup.target_id, builtin="safe")
         original = scan.configuration.model_dump(mode="json")
-        modern = ScanSnapshot.model_validate_json(
-            json.dumps(
-                original
-                | {
-                    "format_version": 2,
-                    "references": {
-                        "source": {
-                            "kind": "builtin",
-                            "definition_digest": "0" * 64,
-                            "revision": None,
-                        },
-                        "endpoints": [],
-                        "authentication": [],
-                    },
-                }
-            )
-        )
+        modern = (await setup.service.resolve_plan(setup.target_id, builtin="safe")).configuration
         malformed = scan.configuration.model_copy(update={"format_version": 3})
         options = DatabaseOptions(postgres_url, 5, 1, 0)
         async with assessment_transaction(options) as repository:
-            with pytest.raises(InputError, match="require a V1"):
+            with pytest.raises(InputError, match="Accept V2 plans explicitly"):
                 await repository.create_scan(replace(scan, id=uuid4(), configuration=modern))
             with pytest.raises(ValidationError, match="Unsupported assessment snapshot"):
                 await repository.create_scan(replace(scan, id=uuid4(), configuration=malformed))

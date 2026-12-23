@@ -13,6 +13,7 @@ from test_assessment import setup as setup
 from test_postgres import _connect
 from test_postgres import postgres_url as postgres_url
 
+import apimap.application.assessment_execution as execution
 from apimap.application.assessment_execution import AssessmentExecutor
 from apimap.domain.assessment.execution import (
     BudgetExhausted,
@@ -21,6 +22,7 @@ from apimap.domain.assessment.execution import (
     LeaseLost,
     LeaseUnavailable,
 )
+from apimap.domain.assessment.legacy_contracts import LegacyContract, legacy_contract
 from apimap.domain.assessment.modules import Capability, ModuleDeclaration, ModuleRegistry, TaskKind
 from apimap.domain.assessment.scans import (
     CheckObservation,
@@ -38,6 +40,19 @@ from apimap.shared.exceptions import InputError
 
 pytestmark = pytest.mark.postgres
 OPTIONS = ExecutionOptions(lease_seconds=3, heartbeat_seconds=0.1, max_concurrency=2)
+_FIXTURE_CATALOG: dict[tuple[str, str], LegacyContract] = {}
+
+
+@pytest.fixture(autouse=True)
+def fixture_historical_contracts(monkeypatch: pytest.MonkeyPatch) -> Iterable[None]:
+    """Treat the test-only scheduler module's original declaration as a released fixture."""
+
+    def get(module_id: str, version: str) -> LegacyContract | None:
+        return _FIXTURE_CATALOG.get((module_id, version)) or legacy_contract(module_id, version)
+
+    monkeypatch.setattr(execution, "legacy_contract", get)
+    yield
+    _FIXTURE_CATALOG.clear()
 
 
 @dataclass
@@ -47,6 +62,13 @@ class Module:
     active: int = 0
     maximum: int = 0
     block: bool = False
+
+    def __post_init__(self) -> None:
+        contract = self.declaration.execution_contract()
+        _FIXTURE_CATALOG.setdefault(
+            (contract.module_id, contract.version),
+            LegacyContract("test-fixture", __file__, contract),
+        )
 
     async def execute(self, context: ExecutionContext) -> None:
         self.calls += 1
