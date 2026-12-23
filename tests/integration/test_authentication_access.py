@@ -392,15 +392,22 @@ def test_changed_authentication_requirement_invalidates_unbounded_declaration(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("required", [False, True])
-@pytest.mark.parametrize("references", [False, True])
-def test_legacy_snapshot_requirements_use_live_validation_without_rewriting_history(
+@pytest.mark.parametrize(
+    ("current_required", "references"),
+    [
+        pytest.param(False, False, id="unchanged-without-references"),
+        pytest.param(False, True, id="unchanged-with-unused-references"),
+        pytest.param(True, False, id="new-prerequisite-without-references"),
+        pytest.param(True, True, id="new-prerequisite-with-references"),
+    ],
+)
+def test_legacy_snapshot_preserves_historical_authentication_prerequisite(
     setup: AssessmentSetup,
     postgres_url: URL,
-    required: bool,
+    current_required: bool,
     references: bool,
 ) -> None:
-    from apimap.assessment.authentication_access import AuthenticationAccessComparisonModule
+    from apimap.assessment.http_security import HTTPSecurityModule
 
     async def exercise() -> None:
         hits = []
@@ -412,55 +419,68 @@ def test_legacy_snapshot_requirements_use_live_validation_without_rewriting_hist
 
         async with server(handler) as root:
             ready = await prepare(setup, postgres_url, root)
-            if required:
-                module = AuthenticationAccessComparisonModule()
-                module.declaration = module.declaration.model_copy(
-                    update={"max_authentication_profiles": None}
-                )
-                ready.service._registry = ModuleRegistry((module,))
-            else:
-                profile = await ready.service.profile(ready.profile)
-                await ready.service.update_profile(
-                    ready.profile,
-                    ProfileDefinition(
-                        name=profile.name,
-                        settings=profile.settings.model_copy(
-                            update={
-                                "modules": (
-                                    ModuleSelection(
-                                        module_id="http-methods-security-headers",
-                                        configuration=(
-                                            Setting(key="endpoints", value=(ready.endpoints[0],)),
-                                        ),
+            module = HTTPSecurityModule()
+            assert module.declaration.requires_authentication is False
+            ready.service._registry = ModuleRegistry((module,))
+            profile = await ready.service.profile(ready.profile)
+            await ready.service.update_profile(
+                ready.profile,
+                ProfileDefinition(
+                    name=profile.name,
+                    settings=profile.settings.model_copy(
+                        update={
+                            "modules": (
+                                ModuleSelection(
+                                    module_id=module.declaration.module_id,
+                                    configuration=(
+                                        Setting(key="endpoints", value=(ready.endpoints[0],)),
                                     ),
-                                )
-                            }
-                        ),
+                                ),
+                            )
+                        }
                     ),
-                )
-            original = await ready.scan()
+                ),
+            )
+            original = await ready.service.create_scan(
+                ready.target,
+                profile_id=ready.profile,
+                endpoint_ids=ready.endpoints,
+                authentication_ids=(ready.authentication,) if references else (),
+                acknowledge_active=True,
+            )
+            historical = original.configuration.modules[0]
+            assert historical.requires_authentication is False
+            assert historical.max_authentication_profiles is None
             data = original.configuration.model_dump(mode="json")
             for module_data in data["modules"]:
                 del module_data["requires_authentication"]
-            if not references:
-                data["authentication_ids"] = []
             configuration = ScanSnapshot.model_validate_json(json.dumps(data))
             assert configuration.modules[0].requires_authentication is None
             legacy = replace(original, id=uuid4(), configuration=configuration)
             async with assessment_transaction(ready.service._options) as repository:
                 await repository.create_scan(legacy)
-            if required and not references:
+            # Change only the live prerequisite after capturing the anonymous plan.
+            # Existing authentication UUIDs must not authorize this declaration change.
+            if current_required:
+                module.declaration = module.declaration.model_copy(
+                    update={
+                        "capabilities": (
+                            *module.declaration.capabilities,
+                            Capability.SELECTED_AUTHENTICATION,
+                        )
+                    }
+                )
+                ready.service._registry = ModuleRegistry((module,))
                 with pytest.raises(ExecutionDenied):
                     await ready.service.execute(ready.target, legacy.id, options=OPTIONS)
                 assert hits == [] and not await ready.service.tasks(ready.target, legacy.id)
+                assert (
+                    await ready.service.scan(ready.target, legacy.id)
+                ).status == ScanStatus.FAILED
             else:
                 result = await ready.service.execute(ready.target, legacy.id, options=OPTIONS)
                 assert result.status == ScanStatus.COMPLETED
-                assert hits == (
-                    [("GET", False), ("GET", True)]
-                    if required
-                    else [("OPTIONS", False), ("GET", False)]
-                )
+                assert hits == [("OPTIONS", False), ("GET", False)]
             with _connect(postgres_url) as db:
                 assert db.execute(
                     "SELECT configuration_snapshot FROM scans WHERE id=%s", (legacy.id,)

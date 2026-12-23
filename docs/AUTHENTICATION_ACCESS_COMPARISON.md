@@ -29,10 +29,13 @@ derived `requires_authentication` prerequisite are pinned in the immutable snaps
 and checked again at execution and resume. Required authentication needs at least
 one reference even when no maximum is declared.
 
-Historical snapshots without the prerequisite pin remain readable. Execution checks
-the live declaration and resolves only the missing pin in a temporary comparison
-projection. Stored snapshots remain unchanged. New snapshots explicitly pin both
-true and false, so adding or removing the capability is detected during revalidation.
+Historical snapshots without the prerequisite pin remain readable. Execution treats
+the missing historical prerequisite as false in a temporary comparison projection,
+while capture still validates current declarations. A current authentication
+requirement rejects the legacy plan even when it contains authentication UUIDs.
+Stored snapshots remain unchanged; create a new scan for the changed prerequisite.
+New snapshots explicitly pin both true and false, so adding or removing the
+capability is detected during revalidation.
 
 The optional `endpoints` configuration is a tuple of at most 128 unique endpoint
 UUIDs. An empty tuple selects all approved GET endpoints in the scan snapshot;

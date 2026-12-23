@@ -314,20 +314,14 @@ class AssessmentExecutor(Assessment):
             configuration.endpoint_ids,
             configuration.authentication_ids,
         )
-        # Old plans lack the prerequisite pin. Capture above still enforces the
-        # live declaration; compare a temporary projection without rewriting history.
+        # Missing legacy pins mean historically anonymous. Capture above still
+        # validates the live declaration; never infer historical prerequisites from it.
         comparable = configuration.model_copy(
             update={
                 "modules": tuple(
                     module
                     if module.requires_authentication is not None
-                    else module.model_copy(
-                        update={
-                            "requires_authentication": self._registry.get(
-                                module.module_id
-                            ).requires_authentication
-                        }
-                    )
+                    else module.model_copy(update={"requires_authentication": False})
                     for module in configuration.modules
                 )
             }

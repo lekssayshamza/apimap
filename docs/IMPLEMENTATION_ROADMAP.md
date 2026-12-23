@@ -181,7 +181,8 @@ See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md).
   `0012_authentication_redirects` adds the fixed diagnostic with guarded downgrade.
 - Snapshots pin the capability-derived authentication prerequisite independently
   of selection limits. New pins detect declaration changes; historical missing
-  pins receive live validation without rewriting stored snapshots.
+  pins compare as false while live declaration validation continues. Authentication
+  IDs cannot authorize a newly required prerequisite; stored snapshots remain unchanged.
 
 See the [comparison guide](AUTHENTICATION_ACCESS_COMPARISON.md).
 

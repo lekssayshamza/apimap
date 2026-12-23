@@ -39,8 +39,10 @@ profile; a maximum of one requires exactly one. Scan creation validates the coun
 and pins the limit and capability-derived `requires_authentication` boolean alongside
 the selected UUIDs. A true prerequisite requires references even without a maximum.
 Execution and resume revalidate both properties. A historical missing prerequisite
-pin remains unspecified and is resolved from the validated live declaration solely
-for an in-memory comparison; stored history is preserved. New true and false pins
+pin is treated as false solely for an in-memory comparison; it is never inferred
+from the live declaration. Current declarations still validate selected references,
+and a newly required prerequisite rejects legacy plans even with authentication IDs.
+Stored history is preserved. New true and false pins
 make later capability changes detectable through snapshot equality.
 Modules without a limit retain their existing authentication selection behavior.
 

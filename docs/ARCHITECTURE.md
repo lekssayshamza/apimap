@@ -199,8 +199,10 @@ module sends two GET requests through the existing HTTP port, with credentials
 resolved solely by the adapter. Fixed diagnostics and two bounded status fields
 describe observable behavior without asserting authorization correctness.
 The snapshot also pins the capability-derived authentication prerequisite,
-independently of the optional maximum. Historical missing pins receive live
-validation without snapshot mutation. HTTP response metadata exposes a boolean
+independently of the optional maximum. Historical missing pins compare as false;
+current requirements cannot redefine history even when authentication IDs were
+selected. Live declaration validation continues without snapshot mutation.
+HTTP response metadata exposes a boolean
 for redirects; the comparison cannot pass if either exchange redirected.
 
 See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).

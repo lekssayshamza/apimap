@@ -152,7 +152,9 @@ module does not establish authentication bypass or authorization correctness.
 Redirected exchanges are always inconclusive, including anonymous denial followed
 by authenticated success. Modules receive a redirect boolean without redirect
 locations or URLs. Required authentication is pinned separately from selection
-limits; execution validates live declarations for historical missing pins.
+limits. Missing historical pins compare as false while current declaration
+validation continues. Existing authentication references cannot authorize a newly
+required prerequisite in a legacy plan.
 Both exchanges and redirect hops retain durable admission, fencing, cancellation,
 scope, TLS, and credential isolation policies. See the
 [comparison guide](AUTHENTICATION_ACCESS_COMPARISON.md).

@@ -367,5 +367,7 @@ Downgrade locks the check table and refuses while that diagnostic is present.
 Redirect URLs and locations are never persisted in check results. No new result
 field is needed: the final statuses and fixed diagnostic retain the safe evidence.
 New scan snapshots pin `requires_authentication` as true or false independently
-of the selection maximum. Historical snapshots omit this pin; execution uses a
-temporary live-validation projection without rewriting the stored JSON.
+of the selection maximum. Historical snapshots omit this pin; execution projects
+the historical prerequisite as false without rewriting the stored JSON. Current
+declarations still validate references; a current authentication requirement rejects
+such a historical plan even when it already contains authentication profile IDs.
