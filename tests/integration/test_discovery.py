@@ -214,7 +214,7 @@ def test_upgrade_from_milestone_four(postgres_url: URL) -> None:
                 (target_id, project_id),
             )
         result = await upgrade_database(options)
-        assert result.migration and result.migration.current == ("0008_execution",)
+        assert result.migration and result.migration.current == ("0010_http_accuracy",)
         assert (await Catalog.from_workspace("legacy").target_scope("api")).target.id == target_id
         assert await Discovery.from_workspace("legacy").list_runs() == []
 

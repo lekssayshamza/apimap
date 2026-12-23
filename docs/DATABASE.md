@@ -329,3 +329,21 @@ The parent scan lock coordinates acquisition, heartbeat, request admission, task
 changes, check writes, and completion across processes. Every managed execution
 mutation requires the unexpired owner's token. Control requests for cancellation
 and revocation use the same lock independently of execution ownership.
+
+## HTTP configuration observations
+
+Revision 0009_http_headers extends the existing check_executions result CHECK.
+The object remains bounded to 1024 bytes and rejects unexpected fields. Optional
+detail and remediation values belong to a fixed safe vocabulary. Advertised
+methods are bounded to nine standardized names. Domain validation also requires
+unique method evidence. Existing four-field results remain valid. The migration
+adds no tables or columns, and downgrade refuses to discard extended results.
+This constraint change is required because M8A intentionally rejected all
+explanatory result fields.
+
+
+Revision 0010_http_accuracy adds the fixed unsupported-method diagnostic to the
+same bounded result CHECK. All earlier diagnostic values, field restrictions,
+and method-evidence bounds remain valid. Downgrade locks the check table and
+refuses to remove the new diagnostic while any observation uses it. Migration
+0009_http_headers is preserved.

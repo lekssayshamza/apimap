@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
 
+from apimap.domain.assessment.header_details import HeaderDetail, HeaderRemediation
 from apimap.domain.assessment.modules import (
     ApprovedEndpoint,
     Cancellation,
@@ -24,6 +25,7 @@ from apimap.domain.assessment.modules import (
 )
 from apimap.domain.assessment.profiles import ProfileSettings
 from apimap.domain.catalog import TargetContext, validate_name
+from apimap.domain.endpoints import Method
 from apimap.domain.scope import Category, Effect, TargetScope, normalize_pattern
 from apimap.domain.urls import parse_url
 
@@ -428,6 +430,15 @@ class CheckResult(Record):
     severity: Severity | None = None
     confidence: Confidence | None = None
     http_status: Annotated[int, Field(ge=100, le=599)] | None = None
+    detail: HeaderDetail | None = None
+    remediation: HeaderRemediation | None = None
+    advertised_methods: Annotated[tuple[Method, ...], Field(max_length=9)] = ()
+
+    @model_validator(mode="after")
+    def unique_methods(self) -> "CheckResult":
+        if len(set(self.advertised_methods)) != len(self.advertised_methods):
+            raise ValueError("Advertised method evidence must be unique.")
+        return self
 
 
 class CheckObservation(Record):

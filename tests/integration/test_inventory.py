@@ -95,7 +95,7 @@ def test_upgrade_from_populated_milestone_2_database(postgres_url: URL) -> None:
         )
     assert _revision(postgres_url) == "0002_catalog"
     result = run(upgrade_database(options))
-    assert result.migration and result.migration.current == ("0008_execution",)
+    assert result.migration and result.migration.current == ("0010_http_accuracy",)
     manual = run(Inventory.from_workspace("legacy").add("api", "GET", "/ready"))
     assert manual.endpoint.target_id == target_id
     with _connect(postgres_url) as db:

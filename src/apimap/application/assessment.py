@@ -149,6 +149,10 @@ class Assessment(CatalogSelection):
                 raise InputError(
                     "Scan endpoints must belong to this target, be approved, and be in scope."
                 )
+            for selection in snapshot.settings.modules:
+                self._registry.selected_endpoints(
+                    selection.module_id, selection.configuration, endpoints
+                )
             await repository.validate_authentication_selection(owner, snapshot.authentication_ids)
             now = datetime.now(UTC)
             scan = Scan(

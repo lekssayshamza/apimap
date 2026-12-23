@@ -253,3 +253,20 @@ established authenticated GET path. Modules receive only selected references.
 Admission and network activity cannot be one atomic database transaction.
 A policy change or cancellation after admission cannot retract an in-flight request.
 See the [execution limitations](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).
+
+## HTTP method and response-header inspection
+
+M9A sends only GET and OPTIONS using the existing assessment HTTP boundary.
+OPTIONS uses the same redirect admission, DNS and IP validation, TLS, concurrency,
+pacing, cancellation, and durable budgets. Credentials attach only through
+explicit authenticated transport calls. The built-in inspection module declares
+anonymous HTTP capabilities and never selects an authentication reference.
+
+The module inspects Allow, Strict-Transport-Security, Content-Security-Policy,
+X-Content-Type-Options, Referrer-Policy, and Permissions-Policy. Raw values are
+bounded, excluded from response representations, and omitted from persistence.
+Results carry fixed diagnostic and remediation text and standardized method names.
+Potentially risky advertisements stay inconclusive. Configuration findings use
+low severity and medium confidence. HTTP HSTS absence, non-document browser
+policies, and browser-default behavior receive context-aware interpretations.
+See the [interpretation limits](HTTP_CONFIGURATION_ASSESSMENT.md).

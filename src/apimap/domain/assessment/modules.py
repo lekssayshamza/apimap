@@ -1,7 +1,7 @@
 """Assessment declarations and the capability interface for trusted built-ins."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Protocol
@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from apimap.domain.endpoints import EndpointKey
+from apimap.domain.endpoints import EndpointKey, Method
 
 type Identifier = Annotated[
     str, StringConstraints(max_length=63, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*\z")
@@ -17,7 +17,11 @@ type Identifier = Annotated[
 type Version = Annotated[
     str, StringConstraints(pattern=r"^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}\z")
 ]
-type SettingValue = bool | Annotated[int, Field(ge=0, le=100_000)]
+type SettingValue = (
+    bool
+    | Annotated[int, Field(ge=0, le=100_000)]
+    | Annotated[tuple[UUID, ...], Field(max_length=128)]
+)
 
 
 class Record(BaseModel):
@@ -54,13 +58,27 @@ class Option(Record):
     """The supported configuration types are switches and bounded integers."""
 
     key: Identifier
+    endpoint_selection: bool = False
     default: SettingValue
     minimum: Annotated[int, Field(ge=0, le=100_000)] | None = None
     maximum: Annotated[int, Field(ge=0, le=100_000)] | None = None
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "Option":
-        if type(self.default) is bool:
+        if self.endpoint_selection:
+            if (
+                not isinstance(self.default, tuple)
+                or self.minimum is not None
+                or self.maximum is not None
+            ):
+                raise ValueError(
+                    "Endpoint options require a bounded UUID tuple without integer bounds."
+                )
+            if len(set(self.default)) != len(self.default):
+                raise ValueError("Endpoint option defaults must be unique.")
+        elif isinstance(self.default, tuple):
+            raise ValueError("UUID tuples require an endpoint-selection option.")
+        elif type(self.default) is bool:
             if self.minimum is not None or self.maximum is not None:
                 raise ValueError("Boolean options cannot declare numeric bounds.")
         elif (
@@ -72,6 +90,13 @@ class Option(Record):
         return self
 
     def accepts(self, value: object) -> bool:
+        if self.endpoint_selection:
+            return (
+                isinstance(value, tuple)
+                and len(value) <= 128
+                and all(isinstance(entry, UUID) for entry in value)
+                and len(set(value)) == len(value)
+            )
         return type(value) is type(self.default) and (
             type(value) is bool
             or (
@@ -108,6 +133,8 @@ class ModuleDeclaration(Record):
         ):
             if len(set(values)) != len(values):
                 raise ValueError("Module declaration entries must be unique.")
+        if sum(option.endpoint_selection for option in self.options) > 1:
+            raise ValueError("A module can declare at most one endpoint-selection option.")
         if (
             Capability.SELECTED_AUTHENTICATION in self.capabilities
             and Capability.SAFE_HTTP not in self.capabilities
@@ -158,6 +185,33 @@ class ModuleRegistry:
             settings.append(Setting.model_validate({"key": key, "value": value}))
         return tuple(settings)
 
+    def selected_endpoints(
+        self,
+        module_id: str,
+        configuration: tuple[Setting, ...],
+        endpoints: tuple["ApprovedEndpoint", ...],
+    ) -> tuple[UUID, ...]:
+        option = next(
+            (option for option in self.get(module_id).options if option.endpoint_selection), None
+        )
+        if option is None:
+            return tuple(endpoint.id for endpoint in endpoints)
+        settings = dict((setting.key, setting.value) for setting in configuration)
+        values = dict(
+            (setting.key, setting.value) for setting in self.configuration(module_id, settings)
+        )
+        selected = values[option.key]
+        if not isinstance(selected, tuple):
+            raise ValueError("Endpoint selection must be a tuple of UUIDs.")
+        eligible = tuple(
+            endpoint.id for endpoint in endpoints if endpoint.route.method == Method.GET
+        )
+        if any(endpoint not in eligible for endpoint in selected):
+            raise ValueError(
+                "Configured endpoints must be approved GET endpoints in the scan snapshot."
+            )
+        return tuple(sorted(selected)) if selected else eligible
+
 
 @dataclass(frozen=True, slots=True)
 class ApprovedEndpoint:
@@ -168,6 +222,10 @@ class ApprovedEndpoint:
 @dataclass(frozen=True, slots=True)
 class ResponseMetadata:
     status: int
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    content_type: str | None = None
+    https: bool = False
+    hsts_host: bool = True
 
 
 class SafeHTTP(Protocol):
@@ -175,6 +233,12 @@ class SafeHTTP(Protocol):
         self, endpoint_id: UUID, *, authentication_id: UUID | None = None
     ) -> ResponseMetadata:
         """Get a concrete approved endpoint with a selected target-bound auth reference."""
+        ...
+
+    async def options(
+        self, endpoint_id: UUID, *, authentication_id: UUID | None = None
+    ) -> ResponseMetadata:
+        """Inspect OPTIONS on the same approved GET endpoint identity."""
         ...
 
 
@@ -196,7 +260,14 @@ class AssessmentModule(Protocol):
     async def execute(self, context: "ExecutionContext") -> None: ...
 
 
-BUILTIN_REGISTRY = ModuleRegistry()
+def _builtin_registry() -> ModuleRegistry:
+    # Registration happens after the contract is initialized.
+    from apimap.assessment.http_security import HTTPSecurityModule
+
+    return ModuleRegistry((HTTPSecurityModule(),))
+
+
+BUILTIN_REGISTRY = _builtin_registry()
 
 
 if TYPE_CHECKING:

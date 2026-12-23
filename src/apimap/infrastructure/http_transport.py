@@ -96,7 +96,7 @@ class Redirect:
 class TransportResponse:
     final_url: str | None
     status: int | None
-    headers: tuple[tuple[str, str], ...]
+    headers: tuple[tuple[str, str], ...] = field(repr=False)
     content_type: str | None
     body: bytes = field(repr=False)
     redirects: tuple[Redirect, ...]
@@ -108,6 +108,9 @@ class TransportResponse:
 class AuthenticationResponse:
     status: int | None
     error: TransportError | None
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+    content_type: str | None = None
+    final_url: str | None = None
 
 
 def _credential_headers(credentials: Credentials) -> tuple[tuple[str, str], ...]:
@@ -236,7 +239,10 @@ class _ByteBudget:
 
 
 async def _read_response(
-    response: aiohttp.ClientResponse, limit: int, budget: _ByteBudget | None = None
+    response: aiohttp.ClientResponse,
+    limit: int,
+    budget: _ByteBudget | None = None,
+    inspect_headers: bool = False,
 ) -> _Hop:
     if response.status in _REDIRECTS:
         locations = response.headers.getall("Location", [])
@@ -258,6 +264,23 @@ async def _read_response(
         headers.append(("Content-Type", content_type))
     if length is not None:
         headers.append(("Content-Length", str(length)))
+    if inspect_headers:
+        permitted = {
+            "allow",
+            "strict-transport-security",
+            "content-security-policy",
+            "x-content-type-options",
+            "referrer-policy",
+            "permissions-policy",
+        }
+        remaining = 16384
+        for key, value in response.headers.items():
+            if key.lower() in permitted:
+                size = len(key.encode()) + len(value.encode())
+                if size > remaining:
+                    return _Hop(response.status, error=TransportError.RESPONSE_TOO_LARGE)
+                remaining -= size
+                headers.append((key, value))
     error = None
     body = bytearray()
     encoding = response.headers.getall("Content-Encoding", [])
@@ -299,11 +322,13 @@ class HTTPTransport:
         allow_url: Callable[[Target, NormalizedURL], bool] | None = None,
         max_total_bytes: int | None = None,
         admit_request: Callable[[], Awaitable[None]] | None = None,
+        inspect_headers: bool = False,
     ) -> None:
         if max_total_bytes is not None and (
             type(max_total_bytes) is not int or not 1 <= max_total_bytes <= 8 * 1024 * 1024
         ):
             raise ValueError("The cumulative response-byte budget is outside its supported range.")
+        self._inspect_headers = inspect_headers
         self._admit_request = admit_request
         self._byte_budget = _ByteBudget(max_total_bytes) if max_total_bytes is not None else None
         self._byte_lock = asyncio.Lock()
@@ -355,6 +380,16 @@ class HTTPTransport:
     async def _exchange(
         self, url: NormalizedURL, target: Target, headers: tuple[tuple[str, str], ...]
     ) -> _Hop:
+        return await self._exchange_method(url, target, headers, options=False)
+
+    async def _exchange_method(
+        self,
+        url: NormalizedURL,
+        target: Target,
+        headers: tuple[tuple[str, str], ...],
+        *,
+        options: bool,
+    ) -> _Hop:
         if url.is_ip:
             # aiohttp bypasses its resolver for literals. Validate this exact numeric URL.
             _allowed_address(url.host, target)
@@ -396,11 +431,16 @@ class HTTPTransport:
                 max_field_size=limits.max_header_bytes,
                 max_headers=limits.max_headers,
             ) as session,
-            session.get(
-                URL(url.text, encoded=True), allow_redirects=False, headers=headers
+            session.request(
+                "OPTIONS" if options else "GET",
+                URL(url.text, encoded=True),
+                allow_redirects=False,
+                headers=headers,
             ) as response,
         ):
-            return await _read_response(response, limits.max_response_bytes, self._byte_budget)
+            return await _read_response(
+                response, limits.max_response_bytes, self._byte_budget, self._inspect_headers
+            )
 
     async def get(self, context: TargetContext, url: str) -> TransportResponse:
         """Fetch one explicit URL and permitted redirects, with query-free diagnostics."""
@@ -411,10 +451,27 @@ class HTTPTransport:
     ) -> AuthenticationResponse:
         """Perform one explicitly authenticated GET and return only its status and safe error."""
         response = await self._get(context, url, credentials=credentials)
-        return AuthenticationResponse(response.status, response.error)
+        return AuthenticationResponse(
+            response.status,
+            response.error,
+            response.headers if self._inspect_headers else (),
+            response.content_type if self._inspect_headers else None,
+            response.final_url if self._inspect_headers else None,
+        )
+
+    async def options(
+        self, context: TargetContext, url: str, *, credentials: Credentials | None = None
+    ) -> TransportResponse:
+        """Send OPTIONS through the same per-hop authorization and accounting."""
+        return await self._get(context, url, credentials=credentials, options=True)
 
     async def _get(
-        self, context: TargetContext, url: str, *, credentials: Credentials | None = None
+        self,
+        context: TargetContext,
+        url: str,
+        *,
+        credentials: Credentials | None = None,
+        options: bool = False,
     ) -> TransportResponse:
         started = monotonic()
         final_url = None
@@ -438,7 +495,11 @@ class HTTPTransport:
                     if self._byte_budget is not None and self._byte_budget.remaining == 0:
                         raise _Failure(TransportError.BYTE_BUDGET_EXHAUSTED)
                     target = await self._authorize(context, candidate)
-                    hop = await self._exchange(candidate, target, headers)
+                    hop = (
+                        await self._exchange_method(candidate, target, headers, options=True)
+                        if options
+                        else await self._exchange(candidate, target, headers)
+                    )
                     if hop.location is None:
                         error = hop.error
                         break

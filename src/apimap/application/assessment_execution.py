@@ -130,7 +130,7 @@ class _Pacing:
 class _HTTP:
     def __init__(
         self,
-        request: Callable[[UUID, UUID | None], Awaitable[ResponseMetadata]],
+        request: Callable[[UUID, UUID | None, bool], Awaitable[ResponseMetadata]],
         slots: asyncio.Semaphore,
     ) -> None:
         self._request = request
@@ -140,7 +140,13 @@ class _HTTP:
         self, endpoint_id: UUID, *, authentication_id: UUID | None = None
     ) -> ResponseMetadata:
         async with self._slots:
-            return await self._request(endpoint_id, authentication_id)
+            return await self._request(endpoint_id, authentication_id, False)
+
+    async def options(
+        self, endpoint_id: UUID, *, authentication_id: UUID | None = None
+    ) -> ResponseMetadata:
+        async with self._slots:
+            return await self._request(endpoint_id, authentication_id, True)
 
 
 class _HTTPAdapter:
@@ -160,7 +166,11 @@ class _HTTPAdapter:
         self.pacing = pacing
 
     async def get(
-        self, endpoint_id: UUID, *, authentication_id: UUID | None = None
+        self,
+        endpoint_id: UUID,
+        *,
+        authentication_id: UUID | None = None,
+        options: bool = False,
     ) -> ResponseMetadata:
         self.cancel.check()
         declaration = self.engine._registry.get(self.task.module.module_id)
@@ -231,13 +241,16 @@ class _HTTPAdapter:
             load_scope,
             limits=TransportLimits(request_budget=4, max_concurrency=1),
             admit_request=admit,
+            inspect_headers=True,
             allow_url=lambda target, url: url.origin == target.root.origin,
         )
         url = self.scan.authorization.scope.root
 
         url = parse_url(url).origin + endpoint.route.path
         response: TransportResponse | AuthenticationResponse
-        if credentials is None:
+        if options:
+            response = await transport.options(self.scan.owner, url, credentials=credentials)
+        elif credentials is None:
             response = await transport.get(self.scan.owner, url)
         else:
             response = await transport.get_authenticated(self.scan.owner, url, credentials)
@@ -245,7 +258,26 @@ class _HTTPAdapter:
             raise HTTPExecutionError(
                 "The centralized HTTP transport rejected or failed the request."
             )
-        return ResponseMetadata(response.status)
+        final_url = parse_url(response.final_url) if response.final_url else None
+        return ResponseMetadata(
+            response.status,
+            tuple(
+                (key, value)
+                for key, value in response.headers
+                if key.lower()
+                in {
+                    "allow",
+                    "strict-transport-security",
+                    "content-security-policy",
+                    "x-content-type-options",
+                    "referrer-policy",
+                    "permissions-policy",
+                }
+            ),
+            response.content_type,
+            final_url is not None and final_url.scheme == "https",
+            final_url is not None and not final_url.is_ip,
+        )
 
 
 class AssessmentExecutor(Assessment):
@@ -289,6 +321,10 @@ class AssessmentExecutor(Assessment):
         ):
             raise ExecutionDenied(
                 "A selected endpoint is unavailable, unapproved, or outside scope."
+            )
+        for selection in configuration.settings.modules:
+            self._registry.selected_endpoints(
+                selection.module_id, selection.configuration, endpoints
             )
         await repository.validate_authentication_selection(
             scan.owner, configuration.authentication_ids
@@ -422,12 +458,22 @@ class AssessmentExecutor(Assessment):
     async def _schedule(
         self, scan: Scan, token: UUID, cancel: _ExecutionStop, options: ExecutionOptions
     ) -> None:
+        async with self._transaction(scan.owner, token, cancel) as repository:
+            _, endpoints = await self._validate(repository, scan, token)
         for module in scan.configuration.modules:
+            selection = next(
+                selection
+                for selection in scan.configuration.settings.modules
+                if selection.module_id == module.module_id
+            )
+            selected_ids = self._registry.selected_endpoints(
+                module.module_id, selection.configuration, endpoints
+            )
             subjects: tuple[UUID | None, ...] = ()
             if TaskKind.TARGET in module.task_kinds:
                 subjects += (None,)
             if TaskKind.ENDPOINT in module.task_kinds:
-                subjects += scan.configuration.endpoint_ids
+                subjects += selected_ids
             for endpoint in subjects:
                 cancel.check()
                 async with self._transaction(scan.owner, token, cancel) as repository:
@@ -493,8 +539,12 @@ class AssessmentExecutor(Assessment):
         )
         adapter = _HTTPAdapter(self, scan, task, endpoints, token, cancel, budget, pacing)
 
-        async def request(endpoint_id: UUID, authentication_id: UUID | None) -> ResponseMetadata:
-            return await adapter.get(endpoint_id, authentication_id=authentication_id)
+        async def request(
+            endpoint_id: UUID, authentication_id: UUID | None, options: bool
+        ) -> ResponseMetadata:
+            return await adapter.get(
+                endpoint_id, authentication_id=authentication_id, options=options
+            )
 
         http = _HTTP(request, http_slots)
         selection = next(

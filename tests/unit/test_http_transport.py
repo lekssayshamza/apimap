@@ -60,9 +60,10 @@ async def server(
     *,
     tls: ssl.SSLContext | None = None,
     host: str = "127.0.0.1",
+    methods: str = "GET",
 ) -> AsyncIterator[int]:
     app = web.Application()
-    app.router.add_route("GET", "/{route:.*}", handler)
+    app.router.add_route(methods, "/{route:.*}", handler)
     runner = web.AppRunner(app, shutdown_timeout=0.1)
     await runner.setup()
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -982,5 +983,91 @@ def test_cumulative_budget_serializes_competing_requests_and_preserves_redirect_
             assert (
                 await client.get(context, root + "body")
             ).error is TransportError.BUDGET_EXHAUSTED
+
+    asyncio.run(exercise())
+
+
+def test_options_preserves_method_on_redirect_and_captures_only_selected_headers() -> None:
+    from apimap.domain.authentication import AuthMethod, Credentials
+
+    async def exercise() -> None:
+        hits: list[tuple[str, str | None]] = []
+        admissions = 0
+
+        async def handler(request: web.Request) -> web.Response:
+            hits.append((request.method, request.headers.get("Authorization")))
+            if request.path == "/start":
+                return web.Response(status=303, headers={"Location": "/finish"})
+            return web.Response(
+                headers={
+                    "Allow": "GET, OPTIONS",
+                    "Content-Security-Policy": "default-src 'none'",
+                    "Set-Cookie": "private-cookie",
+                    "Authorization": "private-authorization",
+                    "X-Secret": "private-extra",
+                }
+            )
+
+        async with server(handler, methods="OPTIONS") as port:
+            context, scope = scope_at(f"http://127.0.0.1:{port}/", loopback=True)
+
+            async def load(owner: TargetContext) -> TargetScope:
+                return scope
+
+            async def admit() -> None:
+                nonlocal admissions
+                admissions += 1
+
+            client = HTTPTransport(
+                load,
+                inspect_headers=True,
+                admit_request=admit,
+                limits=TransportLimits(min_host_interval=0),
+            )
+            response = await client.options(
+                context,
+                f"http://127.0.0.1:{port}/start",
+                credentials=Credentials(AuthMethod.BEARER, (("token", "fixture-token"),)),
+            )
+            assert response.error is None and response.status == 200
+            assert hits == [
+                ("OPTIONS", "Bearer fixture-token"),
+                ("OPTIONS", "Bearer fixture-token"),
+            ]
+            assert admissions == 2
+            assert ("Allow", "GET, OPTIONS") in response.headers
+            assert not any(
+                key.lower() in ("set-cookie", "authorization", "x-secret")
+                for key, _ in response.headers
+            )
+            assert "default-src" not in repr(response)
+
+    asyncio.run(exercise())
+
+
+def test_options_denies_cross_origin_credentials_and_retries() -> None:
+    from apimap.domain.authentication import AuthMethod, Credentials
+
+    async def exercise() -> None:
+        attempts = []
+
+        async def handler(request: web.Request) -> web.Response:
+            attempts.append(request.path)
+            return web.Response(status=302, headers={"Location": "http://outside.example.test/"})
+
+        async with server(handler, methods="OPTIONS") as port:
+            context, scope = scope_at(f"http://127.0.0.1:{port}/", loopback=True)
+
+            async def load(owner: TargetContext) -> TargetScope:
+                return scope
+
+            client = HTTPTransport(load)
+            response = await client.options(
+                context,
+                f"http://127.0.0.1:{port}/start",
+                credentials=Credentials(AuthMethod.BEARER, (("token", "fixture-token"),)),
+            )
+            assert response.error == TransportError.AUTH_REDIRECT
+            assert attempts == ["/start"]
 
     asyncio.run(exercise())

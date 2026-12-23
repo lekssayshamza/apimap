@@ -146,10 +146,28 @@ See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).
 
 See the [execution lifecycle](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).
 
+## Milestone 9A — HTTP Methods and Security Headers (complete)
+
+- Built-in endpoint-level module with stable method and header check keys.
+- Bounded GET and OPTIONS through the existing transport and durable admission.
+- Approved GET endpoint selection, context-aware policy interpretation, and fixed
+  safe explanations and remediation.
+- Unit, transport, and PostgreSQL tests cover actual executor integration and recovery.
+- Accuracy corrections preserve known Allow methods while treating unsupported
+  tokens as inconclusive, require unquoted decimal HSTS max-age, and distinguish
+  broad script schemes from directive overrides and context-dependent CSP policies.
+- CSP strict-dynamic no longer masks broad effective script schemes without a
+  nonce/hash trust root. Directive precedence and separate script contexts are verified.
+- Revision 0010_http_accuracy extends the fixed diagnostic vocabulary while
+  preserving revision 0009 and existing observations. Upgrade and guarded
+  downgrade behavior are verified against PostgreSQL.
+
+See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md).
+
 ## Deferred — Initial assessment modules
 
 Implement one module at a time behind the stable module contract:
-1. HTTP methods and basic security misconfiguration.
+1. Further security misconfiguration checks.
 2. Authentication enforcement.
 3. Sensitive data exposure heuristics.
 4. Rate limiting.

@@ -308,3 +308,15 @@ durable budget reservation. Existing transport callers keep their admission
 behavior. The execution adapter revalidates current catalog policy and resolves
 selected authentication privately before network activity.
 See the [execution lifecycle](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).
+
+## HTTP configuration assessment
+
+M9A registers `assessment.http_security.HTTPSecurityModule` through the static
+registry. The domain's header rules interpret bounded response metadata, and the
+module coordinates two method-specific HTTP capabilities per endpoint. UUID-list
+configuration is validated against the approved scan selection before tasks are
+created. Application HTTP adaptation supplies GET and OPTIONS, with the same
+per-hop durable admission callback. The transport captures only the module's six
+requested headers when explicitly enabled. Domain result fields use fixed safe
+diagnostic and remediation values.
+See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md).

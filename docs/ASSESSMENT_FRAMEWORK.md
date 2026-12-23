@@ -4,7 +4,7 @@ M8A records assessment plans and outcomes. The domain defines immutable module
 declarations, project-owned profiles, scan snapshots, and lifecycle transitions.
 The application builds snapshots from the catalog, approved inventory, authentication
 profile UUIDs, and the controlled registry in one short transaction. The registry
-starts empty. Built-in presets are immutable code definitions with empty module lists.
+explicitly includes the HTTP Methods and Security Headers module. Built-in presets are immutable code definitions with empty module lists.
 
 The database uses four tables on the existing catalog metadata. Composite foreign
 keys bind scans to targets, tasks to scans and optional endpoints, and checks to
@@ -28,8 +28,8 @@ display metadata, supported modes and task kinds, risk ceiling compatibility,
 prerequisite capabilities, options, and check keys. IDs and check keys use up to
 63 lowercase ASCII alphanumeric and hyphen characters. Versions use three
 numeric components with up to six digits each and no leading zeroes. Check keys
-are unique within a declaration. Options are boolean switches or integers with
-explicit bounds. The registry resolves defaults and rejects unexpected options
+are unique within a declaration. Options are boolean switches, integers with explicit bounds, or bounded UUID
+endpoint selections checked against the scan snapshot. The registry resolves defaults and rejects unexpected options
 and incompatible module selections.
 
 The HTTP interface takes a concrete, approved endpoint UUID and an optional
@@ -118,7 +118,7 @@ a new authorized scan. The CLI requires `--confirm-authorized` for start and
 resume. The original scope and authorization snapshots remain historical.
 
 The HTTP capability accepts selected endpoint UUIDs and selected authentication
-references. M8B supports concrete GET endpoints through the existing transport,
+references. The executor supports concrete GET and OPTIONS requests through the existing transport,
 with original-origin redirects, current scope checks, DNS and destination
 validation, TLS, bounded responses, and credential forwarding rules.
 Authentication capability and selected target ownership are checked before
@@ -166,5 +166,14 @@ apimap --project example scan revoke TARGET_UUID SCAN_UUID
 Modules remain trusted built-in Python. Cooperative cancellation and independent
 heartbeats require modules to yield to asyncio. Blocking or cancellation-resistant
 module code can delay shutdown. Execution performs no automatic task retries
-after ordinary module failure. Reporting, evidence storage, and actual assessment
+after ordinary module failure. Reporting, evidence storage, and further assessment
 modules remain future milestones.
+
+## First built-in module
+
+M9A introduces HTTP Methods and Security Headers with six stable endpoint checks.
+Custom profiles select `http-methods-security-headers` explicitly. Built-in presets
+keep their existing empty selections. The result contract now permits fixed
+safe diagnostic and remediation values and bounded standardized method evidence.
+See the [module guide](HTTP_CONFIGURATION_ASSESSMENT.md) for selection, request
+semantics, interpretation limits, and PostgreSQL constraint migration details.
