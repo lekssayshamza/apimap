@@ -213,7 +213,7 @@ Discovery and assessment code must not instantiate independent unrestricted HTTP
 
 ## 8. Scan orchestration
 
-M8B introduces the scan orchestrator. Its responsibilities are to:
+M8B implements the scan orchestrator. Its responsibilities are to:
 1. Loads target, effective scope, approved endpoint snapshot, profile, and auth references.
 2. Creates a scan record and configuration snapshot.
 3. Creates deterministic scan tasks/check work units.
@@ -296,3 +296,15 @@ See the [authentication guide](AUTHENTICATION.md).
 The existing discovery engine owns bounded breadth-first queues, candidate merging, and validation eligibility. The application supplies the existing secure transport and a checkpoint callback. New workflows restrict every hop to the registered origin. Checkpoints reuse the discovery repository and existing candidate identity.
 
 See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
+## Assessment execution
+
+M8B uses application.assessment_execution.AssessmentExecutor for foreground
+execution and a fixed asyncio worker pool. Modules receive capability interfaces,
+and infrastructure.database.execution_repository serializes lease and execution
+writes under the scan lock. The heartbeat has its own coroutine and short
+transactions. HTTPTransport accepts an optional per-hop admission callback for
+durable budget reservation. Existing transport callers keep their admission
+behavior. The execution adapter revalidates current catalog policy and resolves
+selected authentication privately before network activity.
+See the [execution lifecycle](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).

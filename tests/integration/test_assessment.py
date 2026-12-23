@@ -429,7 +429,7 @@ def test_migration_preserves_catalog_and_refuses_populated_downgrade(postgres_ur
     project = run(catalog.create_project("Legacy", "legacy"))
     target = run(catalog.create_target("api", "https://example.test/", None, False))
     run(upgrade_database(options))
-    assert _revision(postgres_url) == "0007_assessment"
+    assert _revision(postgres_url) == "0008_execution"
     run(migrate(downgrade=True))
     assert _revision(postgres_url) == "0006_authentication"
     with _connect(postgres_url) as db:
@@ -442,5 +442,5 @@ def test_migration_preserves_catalog_and_refuses_populated_downgrade(postgres_ur
     run(service.delete_profile(profile.id))
     with pytest.raises(DatabaseError):
         run(migrate(downgrade=True))
-    assert _revision(postgres_url) == "0007_assessment"
+    assert _revision(postgres_url) == "0008_execution"
     assert run(service.scan(target.id, scan.id)).configuration == scan.configuration

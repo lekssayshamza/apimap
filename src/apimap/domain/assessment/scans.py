@@ -269,6 +269,18 @@ class Scan:
     def mode(self) -> Mode:
         return self.configuration.settings.mode
 
+    def resume(self, now: datetime) -> "Scan":
+        if self.status != ScanStatus.INTERRUPTED:
+            raise ValueError("Only interrupted scans can resume.")
+        _transition(now, self.completed_at or self.created_at, False, None)
+        return replace(
+            self,
+            status=ScanStatus.RUNNING,
+            started_at=self.started_at or now,
+            completed_at=None,
+            error_code=None,
+        )
+
     def transition(
         self, status: ScanStatus, now: datetime, error: ErrorCode | None = None
     ) -> "Scan":
@@ -322,6 +334,23 @@ class ScanTask:
         ):
             raise ValueError("The task subject is unavailable for this scan module.")
 
+    def stop(self, now: datetime) -> "ScanTask":
+        if self.status not in (TaskStatus.PENDING, TaskStatus.RUNNING):
+            raise ValueError("Only unfinished tasks can be stopped.")
+        _transition(now, self.started_at or now, False, None)
+        return replace(self, status=TaskStatus.SKIPPED, completed_at=now, error_code=None)
+
+    def recover(self, scan: Scan, now: datetime) -> "ScanTask":
+        self.validate_scan(scan)
+        if self.status != TaskStatus.RUNNING or scan.status != ScanStatus.INTERRUPTED:
+            raise ValueError("Recovery requires an interrupted scan and running task.")
+        _transition(now, self.started_at or scan.created_at, False, None)
+        if self.attempt_count >= MAX_TASK_ATTEMPTS:
+            return replace(
+                self, status=TaskStatus.FAILED, completed_at=now, error_code=ErrorCode.INTERNAL
+            )
+        return replace(self, status=TaskStatus.PENDING, completed_at=None, error_code=None)
+
     def transition(
         self, scan: Scan, status: TaskStatus, now: datetime, error: ErrorCode | None = None
     ) -> "ScanTask":
@@ -341,7 +370,9 @@ class ScanTask:
             status=status,
             error_code=error,
             attempt_count=self.attempt_count + int(status == TaskStatus.RUNNING),
-            started_at=now if status == TaskStatus.RUNNING else self.started_at,
+            started_at=(self.started_at or now)
+            if status == TaskStatus.RUNNING
+            else self.started_at,
             completed_at=None if status == TaskStatus.RUNNING else now,
         )
 
@@ -466,3 +497,4 @@ class ExecutionContext:
     budget: RequestBudget
     cancellation: Cancellation
     results: ResultCollector
+    completed_check_keys: tuple[str, ...] = ()

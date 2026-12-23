@@ -30,6 +30,7 @@ class ModuleSelection(Record):
 
 
 class ExecutionLimits(Record):
+    task_request_budget: Annotated[int, Field(ge=1, le=10_000)] = 25
     request_budget: Annotated[int, Field(ge=1, le=10_000)]
     max_concurrency: Annotated[int, Field(ge=1, le=32)]
 

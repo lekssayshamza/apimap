@@ -7,9 +7,10 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from psycopg import Error as PsycopgError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from apimap.domain.assessment.execution import LeaseLost
 from apimap.domain.assessment.modules import ApprovedEndpoint
 from apimap.domain.assessment.profiles import CustomProfile, ProfileDefinition, ProfileSettings
 from apimap.domain.assessment.scans import (
@@ -30,6 +31,7 @@ from apimap.domain.endpoints import EndpointKey, ReviewStatus
 from apimap.infrastructure.database.assessment_models import (
     AssessmentProfileRow,
     CheckExecutionRow,
+    ScanExecutionRow,
     ScanRow,
     ScanTaskRow,
 )
@@ -114,6 +116,20 @@ async def assessment_transaction(options: DatabaseOptions) -> AsyncIterator["Ass
 
 
 class AssessmentRepository(CatalogRepository):
+    execution_token: UUID | None = None
+
+    async def _assert_execution_owner(self, scan_id: UUID) -> None:
+        execution = await self._session.get(ScanExecutionRow, scan_id)
+        if execution is not None:
+            now = (await self._session.execute(select(func.clock_timestamp()))).scalar_one()
+            if (
+                self.execution_token is None
+                or execution.owner_token != self.execution_token
+                or execution.expires_at is None
+                or execution.expires_at <= now
+            ):
+                raise LeaseLost("The scan execution lease is unavailable or has expired.")
+
     async def profiles(self, project_id: UUID) -> list[CustomProfile]:
         rows = await self._session.scalars(
             select(AssessmentProfileRow)
@@ -243,6 +259,8 @@ class AssessmentRepository(CatalogRepository):
         row = await self._session.scalar(query)
         if row is None:
             raise InputError("No such assessment scan on this target.")
+        if lock:
+            await self._assert_execution_owner(scan_id)
         return row
 
     async def scan(self, owner: TargetContext, scan_id: UUID, *, lock: bool = False) -> Scan:

@@ -133,14 +133,18 @@ See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
 
 See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).
 
-## Deferred — Milestone 8B: Scan execution and lifecycle orchestration
+## Milestone 8B — Scan execution and lifecycle orchestration (complete)
 
-- Wire the execution context through centralized, budgeted HTTP and bounded
-  asynchronous scheduling.
-- Confirm active authorization before execution and revalidate current policy
-  and approvals before resuming.
-- Implement task claiming, cancellation, pause, interruption recovery, and resume.
-- Verify that resume preserves completed check outcomes and handles interruptions.
+- Foreground execution with bounded asyncio workers and PostgreSQL execution leases.
+- Exact module resolution, current authorization and scope validation, and controlled HTTP.
+- Durable scan and task request budgets, cooperative cancellation, and explicit recovery.
+- Resume preserves completed tasks and check observations and bounds attempts at 16.
+- CLI start, status, cancel, resume, and authorization revocation operations.
+- Verified cancellation and revocation retain their causes when workers observe
+  heartbeat failure first. Lease loss and database failure preserve recoverable
+  state, and observed heartbeat failures roll back staged task completion.
+
+See the [execution lifecycle](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).
 
 ## Deferred — Initial assessment modules
 

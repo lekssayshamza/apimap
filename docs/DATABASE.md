@@ -134,7 +134,7 @@ The endpoint foreign key includes the project and target. A check constraint
 requires an endpoint UUID for endpoint tasks and a null reference for target tasks.
 The database enforces uniqueness of `(scan_id, task_key)` and checks that the key
 uses the stored module ID, version, and subject. The storage attempt bound is 16.
-M8A exposes a single attempt per task.
+M8B permits interrupted attempts to resume up to the same storage bound.
 
 ### Check executions
 
@@ -311,3 +311,21 @@ See the [passive discovery guide](PASSIVE_DISCOVERY.md).
 Milestone 7 uses the existing discovery candidate JSON for optional validation observations. Checkpoints update existing run-owned candidate rows and retain their UUIDs and first-seen timestamps. No migration is required. Endpoint promotion continues to use the existing inventory transaction and review-preserving reconciliation.
 
 See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
+## Execution control
+
+Revision 0008_execution follows 0007_assessment. It adds scan_executions with a
+scan primary key, composite project/target/scan foreign key, nullable owner token,
+lease acquisition/heartbeat/expiry timestamps, authorization expiry, revocation
+and cancellation timestamps, and bounded request count. The lease shape and
+request bounds have named checks. An expiry index supports inspection.
+
+Task rows gain a bounded requests_used counter. The pending-task check permits
+recovered attempts 1 through 15 with their original start timestamp. The snapshot
+protection trigger permits explicit interrupted-scan recovery while preserving
+completed, failed, and cancelled terminal records. Downgrade refuses to remove
+execution-control rows or recovered pending tasks and restores M8A constraints.
+The parent scan lock coordinates acquisition, heartbeat, request admission, task
+changes, check writes, and completion across processes. Every managed execution
+mutation requires the unexpired owner's token. Control requests for cancellation
+and revocation use the same lock independently of execution ownership.

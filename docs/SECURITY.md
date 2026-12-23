@@ -132,7 +132,7 @@ capture plan creation. M8B is responsible for confirmation at execution time and
 revalidation against current scope, approvals, authentication references, and limits.
 
 The module contract provides endpoint-scoped HTTP access and opaque authentication
-references. The future HTTP adapter owns credential attachment, live authorization,
+references. The execution HTTP adapter owns credential attachment, live authorization,
 and budget enforcement. Module code is trusted built-in Python. The typed
 context boundary gives it no persistence, credential retrieval, or filesystem
 capability and does not constitute a sandbox.
@@ -234,3 +234,22 @@ See the [passive discovery guide](PASSIVE_DISCOVERY.md).
 Crawling and GET validation require explicit selection and existing discovery authorization. The application constrains every hop to the original origin in addition to current target scope. Form actions are retained as candidates and excluded from automatic validation. Discovery uses the unauthenticated transport path, and validation stores status and safe metadata only.
 
 See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
+## Assessment execution controls
+
+M8B treats scan creation acknowledgment as a grant valid for 24 hours from creation.
+A separate execution record permits revocation without rewriting historical data.
+Current project lifecycle, target scope, endpoint approval and ownership, selected
+authentication references, and exact registered module versions are revalidated
+before execution and resume, at task admission, and before each HTTP hop.
+Scope changes require a new scan. CLI execution requires explicit authorization.
+The local actor and acknowledgment establish user intent within the existing
+single-user model.
+
+Durable leases fence execution writes. Heartbeat or lease failure stops execution.
+HTTP admission atomically reserves scan and task allowance, and checks persisted
+cancellation and authorization. Credentials are privately attached through the
+established authenticated GET path. Modules receive only selected references.
+Admission and network activity cannot be one atomic database transaction.
+A policy change or cancellation after admission cannot retract an in-flight request.
+See the [execution limitations](ASSESSMENT_FRAMEWORK.md#execution-and-recovery).

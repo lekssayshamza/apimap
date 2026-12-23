@@ -17,7 +17,7 @@ Modules receive a read-only projection of target, scope, endpoints, and configur
 The execution contract offers bounded HTTP access through an endpoint-specific port,
 opaque authentication references, a budget and cancellation signal, and a result
 collector. Persistence, credential loading, and transport policy stay outside the
-module. M8B owns execution wiring, scheduling, authorization confirmation and
+module. M8B implements execution wiring, scheduling, authorization confirmation,
 revalidation, cancellation, interruption recovery, and resume.
 
 ## Module declarations
@@ -33,8 +33,8 @@ explicit bounds. The registry resolves defaults and rejects unexpected options
 and incompatible module selections.
 
 The HTTP interface takes a concrete, approved endpoint UUID and an optional
-selected authentication UUID. The future adapter must enforce task scope,
-recheck target and endpoint policy, meter requests and return safe response
+selected authentication UUID. The execution adapter enforces task scope,
+rechecks target and endpoint policy, meters requests and returns safe response
 metadata. Authentication uses a target-bound reference. The interface has no
 method for credential access. The collector accepts a declared check key,
 a typed result and outcome, and its timestamps. Built-in modules are trusted
@@ -70,7 +70,8 @@ historical. The live optional profile reference is cleared on deletion.
 
 Scans advance from `created` to `queued` to `running` to `completed`.
 Creation, queueing, and running can end in failure or cancellation. A queued or
-running scan can be marked interrupted. Terminal states allow no transitions.
+running scan can be marked interrupted. Interrupted scans have an explicit resume
+operation. Completed, failed, and cancelled scans remain terminal.
 
 A pending task can start or be skipped. A running task can complete, fail, or be
 skipped. It increments its attempt count when it starts. The service only starts
@@ -84,5 +85,86 @@ key identify the outcome. An exact repeat returns the original record even after
 completion, and a conflicting repeat is rejected. Check outcomes are
 `passed`, `finding`, `inconclusive`, `skipped`, or `error`. Finding outcomes
 require separate severity and confidence values. A fixed reason code and optional
-HTTP status provide the current diagnostic detail. Evidence, reporting, real
-assessment modules, and scheduler behavior are future work.
+HTTP status provide the current diagnostic detail. Evidence, reporting, and real
+assessment modules are future work.
+
+## Execution and recovery
+
+M8B adds the foreground `AssessmentExecutor` application service and the `scan`
+CLI group. Execution resolves the exact pinned module version, check declaration,
+task kinds, and validated configuration. An empty preset completes with zero tasks.
+A fixed number of asyncio workers consumes tasks in stable task-key order.
+Concurrency is the smaller of the snapshot limit and invocation limit. Each
+module runs outside database transactions. The collector holds at most one
+observation per declared check and flushes observations during module execution.
+Unexpected module exceptions produce a fixed internal task failure code.
+
+Each scan has one PostgreSQL execution-control row. Acquisition locks the parent
+scan and creates or replaces an available lease in the same transaction.
+The lease stores an owner UUID, acquisition, heartbeat, and expiry timestamps.
+Every execution mutation checks that token and expiry under the same parent lock.
+M8A mutation methods also enforce the token once execution control exists.
+The database clock decides lease validity. Defaults are a 30-second lease and
+a heartbeat every five seconds. ExecutionOptions permits bounded alternatives.
+A failed heartbeat cancels workers. The stale owner cannot write or release
+a replacement owner's lease.
+
+Authorization expires 24 hours after scan creation. Revocation is persisted
+separately from the immutable snapshot. Startup, resume, each task admission,
+and each HTTP admission validate live ownership, active project and target,
+authorization expiry and revocation, exact effective scope, approved endpoint
+UUIDs, authentication references, and pinned modules. Any scope change requires
+a new authorized scan. The CLI requires `--confirm-authorized` for start and
+resume. The original scope and authorization snapshots remain historical.
+
+The HTTP capability accepts selected endpoint UUIDs and selected authentication
+references. M8B supports concrete GET endpoints through the existing transport,
+with original-origin redirects, current scope checks, DNS and destination
+validation, TLS, bounded responses, and credential forwarding rules.
+Authentication capability and selected target ownership are checked before
+credentials are loaded privately by the application. Module contexts expose
+references and safe status metadata.
+
+Request budgets count admission reservations for individual HTTP hops, including
+redirects. They exclude DNS packets, TLS traffic, and response bytes. Reservations
+commit before network activity and survive failures and resume. A crash after
+reservation can consume allowance without sending a request. Both scan and task
+counters are checked atomically under the parent lock. Task request limits default
+to 25 for existing snapshots and are captured for newly created profiles.
+The context budget is advisory between admissions, and PostgreSQL admission is
+authoritative. A shared semaphore bounds HTTP calls across modules. A scan-wide admission pacer
+limits HTTP hops to four per second in addition to transport controls.
+
+Cancellation is a persisted request. The heartbeat and admission paths observe
+it, stop new work, cancel running coroutines, and settle unfinished tasks as skipped.
+The scan becomes cancelled and the current owner releases its lease. Cancellation
+of the executor coroutine records cancellation and propagates CancelledError.
+An idle scan can be cancelled directly. Cancellation of an already admitted
+request cannot retract bytes already transmitted.
+
+An available lease on a running or queued scan permits explicit `resume`.
+Recovery records interruption, preserves completed, failed, and skipped tasks,
+and recovers only running tasks. Attempts below 16 become pending while keeping
+their count and first start timestamp. Attempt 16 becomes failed. Resume uses an
+explicit domain operation on interrupted scans and continues the original limits.
+Completed and cancelled scans reject resume. Persisted checks remain unique and
+are exposed through `completed_check_keys` in the module context. Repeated
+collector submissions for these keys retain the original observation.
+A module resuming partially completed task work must use those keys to avoid
+repeating its own HTTP work. External HTTP side effects cannot be made exactly-once.
+
+Examples use project and resource UUIDs from the catalog.
+
+```sh
+apimap --project example scan start --target TARGET_UUID --builtin safe --confirm-authorized
+apimap --project example scan status TARGET_UUID SCAN_UUID
+apimap --project example scan cancel TARGET_UUID SCAN_UUID
+apimap --project example scan resume TARGET_UUID SCAN_UUID --confirm-authorized
+apimap --project example scan revoke TARGET_UUID SCAN_UUID
+```
+
+Modules remain trusted built-in Python. Cooperative cancellation and independent
+heartbeats require modules to yield to asyncio. Blocking or cancellation-resistant
+module code can delay shutdown. Execution performs no automatic task retries
+after ordinary module failure. Reporting, evidence storage, and actual assessment
+modules remain future milestones.

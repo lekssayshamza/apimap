@@ -138,6 +138,7 @@ class ScanTaskRow(CatalogBase):
             name="fk_scan_tasks_endpoint",
             ondelete="RESTRICT",
         ),
+        CheckConstraint("requests_used BETWEEN 0 AND 10000", name="ck_task_requests"),
         CheckConstraint(_MODULE_CHECK, name="ck_scan_tasks_module"),
         CheckConstraint(
             "(kind = 'target' AND endpoint_id IS NULL) OR "
@@ -150,8 +151,10 @@ class ScanTaskRow(CatalogBase):
             name="ck_scan_tasks_key",
         ),
         CheckConstraint(
-            "(status = 'pending' AND attempt_count = 0 "
-            "AND started_at IS NULL AND completed_at IS NULL) OR "
+            "(status = 'pending' AND attempt_count BETWEEN 0 AND 15 "
+            "AND completed_at IS NULL AND "
+            "((attempt_count = 0 AND started_at IS NULL) OR "
+            "(attempt_count > 0 AND started_at IS NOT NULL))) OR "
             "(status = 'running' AND attempt_count BETWEEN 1 AND 16 "
             "AND started_at IS NOT NULL AND completed_at IS NULL) OR "
             "(status IN ('completed','failed') AND attempt_count BETWEEN 1 AND 16 "
@@ -177,6 +180,7 @@ class ScanTaskRow(CatalogBase):
     module_version: Mapped[str] = mapped_column(String(20))
     task_key: Mapped[str] = mapped_column(String(130))
     status: Mapped[str] = mapped_column(String(9))
+    requests_used: Mapped[int] = mapped_column(SmallInteger, server_default="0")
     attempt_count: Mapped[int] = mapped_column(SmallInteger)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -237,3 +241,36 @@ class CheckExecutionRow(CatalogBase):
     result: Mapped[dict[str, object]] = mapped_column(JSONB)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ScanExecutionRow(CatalogBase):
+    __tablename__ = "scan_executions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("project_id", "target_id", "scan_id"),
+            ("scans.project_id", "scans.target_id", "scans.id"),
+            name="fk_scan_executions_scan",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("requests_used BETWEEN 0 AND 10000", name="ck_execution_requests"),
+        CheckConstraint(
+            "(owner_token IS NULL AND acquired_at IS NULL AND heartbeat_at IS NULL "
+            "AND expires_at IS NULL) OR (owner_token IS NOT NULL AND acquired_at IS NOT NULL "
+            "AND heartbeat_at IS NOT NULL AND expires_at IS NOT NULL "
+            "AND heartbeat_at >= acquired_at AND expires_at > heartbeat_at)",
+            name="ck_execution_lease",
+        ),
+        Index("ix_scan_executions_expiry", "expires_at"),
+    )
+
+    scan_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(Uuid)
+    target_id: Mapped[UUID] = mapped_column(Uuid)
+    owner_token: Mapped[UUID | None] = mapped_column(Uuid)
+    acquired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    authorization_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requests_used: Mapped[int] = mapped_column(SmallInteger, server_default="0")

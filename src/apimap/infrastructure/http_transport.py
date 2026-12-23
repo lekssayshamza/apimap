@@ -298,11 +298,13 @@ class HTTPTransport:
         lookup: AddressLookup = _system_lookup,
         allow_url: Callable[[Target, NormalizedURL], bool] | None = None,
         max_total_bytes: int | None = None,
+        admit_request: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         if max_total_bytes is not None and (
             type(max_total_bytes) is not int or not 1 <= max_total_bytes <= 8 * 1024 * 1024
         ):
             raise ValueError("The cumulative response-byte budget is outside its supported range.")
+        self._admit_request = admit_request
         self._byte_budget = _ByteBudget(max_total_bytes) if max_total_bytes is not None else None
         self._byte_lock = asyncio.Lock()
         self._load_scope = load_scope
@@ -344,6 +346,8 @@ class HTTPTransport:
                 continue
             if self._requests >= self._limits.request_budget:
                 raise _Failure(TransportError.BUDGET_EXHAUSTED)
+            if self._admit_request is not None:
+                await self._admit_request()
             self._requests += 1
             self._next_request[url.host] = now + self._limits.min_host_interval
             return target

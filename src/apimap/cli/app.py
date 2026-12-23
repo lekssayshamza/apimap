@@ -4,6 +4,7 @@ from typing import Annotated
 
 import typer
 
+from apimap.cli.commands.assessment import create_scan_cli
 from apimap.cli.commands.authentication import create_auth_cli
 from apimap.cli.commands.database import create_database_cli
 from apimap.cli.commands.discovery import create_discovery_cli
@@ -83,4 +84,5 @@ def create_app() -> typer.Typer:
     app.add_typer(create_import_cli(), name="import", help="Import endpoints from local documents.")
     app.add_typer(create_discovery_cli(), name="discover", help="Inspect bounded target resources.")
     app.add_typer(create_auth_cli(), name="auth", help="Manage authentication profiles.")
+    app.add_typer(create_scan_cli(), name="scan", help="Execute and manage assessment scans.")
     return app
