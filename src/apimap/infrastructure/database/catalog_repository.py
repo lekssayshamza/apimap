@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apimap.domain.catalog import Project, Status, Target, identifier_uuid
 from apimap.domain.scope import Category, Effect, ScopeRule, normalize_pattern
 from apimap.domain.urls import InvalidURL, NormalizedURL, parse_url
+from apimap.infrastructure.database.assessment_models import AssessmentProfileRow, ScanRow
 from apimap.infrastructure.database.auth_models import CredentialRow, ProfileRow
 from apimap.infrastructure.database.catalog_models import (
     AuditEventRow,
@@ -329,7 +330,27 @@ class CatalogRepository:
             dependent_counts[3],
         )
 
+    async def ensure_assessment_deletion_allowed(
+        self, project_id: UUID, target_id: UUID | None
+    ) -> None:
+        scans = select(ScanRow.id).where(ScanRow.project_id == project_id)
+        if target_id is not None:
+            scans = scans.where(ScanRow.target_id == target_id)
+        if await self._session.scalar(select(scans.exists())):
+            raise InputError(
+                "Assessment scan history prevents permanent deletion. Archive it instead."
+            )
+        if target_id is None and await self._session.scalar(
+            select(
+                select(AssessmentProfileRow.id)
+                .where(AssessmentProfileRow.project_id == project_id)
+                .exists()
+            )
+        ):
+            raise InputError("Delete this project's custom assessment profiles before deleting it.")
+
     async def delete(self, project_id: UUID, target_id: UUID | None) -> None:
+        await self.ensure_assessment_deletion_allowed(project_id, target_id)
         rules = delete(ScopeRuleRow).where(ScopeRuleRow.project_id == project_id)
         sources = delete(EndpointSourceRow).where(EndpointSourceRow.project_id == project_id)
         endpoints = delete(EndpointRow).where(EndpointRow.project_id == project_id)

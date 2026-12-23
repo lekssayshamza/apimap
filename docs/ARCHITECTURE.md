@@ -172,37 +172,28 @@ Do not let adapter-specific fields leak into the canonical model without an expl
 
 ## 6. Assessment module contract
 
-Built-in modules are registered through a controlled registry. No arbitrary third-party plugin loading in v1.
+M8A defines `AssessmentModule` in `domain.assessment.modules`. Trusted built-ins
+are registered explicitly in code. The registry validates declarations and
+configuration, exposes metadata and stable check keys, and lists declarations
+in module ID order. It starts empty. Configuration can only select registered
+modules and supply values for their declared options.
 
-Each module declares:
-- Unique identifier and version.
-- Description.
-- Supported modes.
-- Risk classification.
-- Required capabilities/prerequisites.
-- Typed configuration schema.
-- Execution method.
+An assessment module receives an immutable context with target identity, effective
+scope, approved endpoints, the task endpoint when applicable, and resolved
+configuration. Authentication references are UUIDs the HTTP adapter can use only
+with the selected target and endpoint. The context offers a narrowly scoped
+HTTP port, a read-only request budget, a cancellation signal, and a result
+collector. The execution API exposes no database, credential-store, or filesystem
+handles. The HTTP port accepts endpoint IDs and leaves request policy and
+authentication attachment to its future adapter.
 
-Execution receives an immutable or controlled assessment context:
-- Target and effective scope.
-- Approved endpoint snapshot.
-- Selected auth-profile handles, not plaintext credentials in configuration.
-- Scan configuration.
-- Shared safe HTTP client interface.
-- Request budget.
-- Cancellation signal.
-- Evidence/result collector.
+`application.assessment.Assessment` manages project-owned profiles and creates
+scans from a consistent catalog snapshot. The assessment repository records
+validated task transitions and check outcomes under the scan row lock. Results
+use a closed schema with an outcome, reason code, and optional HTTP status.
+Severity and confidence are separately required for finding outcomes.
 
-Modules return structured check outcomes. They do not write to PostgreSQL, write evidence files directly, or bypass the HTTP execution engine.
-
-Possible check outcomes:
-- passed
-- finding
-- inconclusive
-- skipped
-- error
-
-A check outcome must include a reason and references to evidence where applicable. Finding severity and confidence are separate dimensions.
+See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).
 
 ## 7. HTTP execution service
 
@@ -222,7 +213,7 @@ Discovery and assessment code must not instantiate independent unrestricted HTTP
 
 ## 8. Scan orchestration
 
-The scan orchestrator:
+M8B introduces the scan orchestrator. Its responsibilities are to:
 1. Loads target, effective scope, approved endpoint snapshot, profile, and auth references.
 2. Creates a scan record and configuration snapshot.
 3. Creates deterministic scan tasks/check work units.

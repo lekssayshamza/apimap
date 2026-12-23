@@ -122,25 +122,27 @@ JavaScript inspection, and unauthenticated concrete GET observations. Progress u
 existing discovery persistence. Validation leaves endpoint approval untouched.
 See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
 
-## Deferred — Assessment framework and scan persistence
+## Milestone 8A — Assessment framework and persistence foundation (complete)
 
-Deliverables:
-- Assessment module interface and registry.
-- Safe/standard/thorough profiles.
-- Custom profiles.
-- Scan, task, and check execution persistence.
-- Async bounded scheduler.
-- Pause/cancel/interruption/resume lifecycle.
-- Active authorization confirmation.
+- Static module registration, typed configuration, declared check keys, and a
+  capability-based execution context contract.
+- Immutable `safe`, `standard`, and `thorough` presets, plus project-owned
+  custom profile operations. Built-in module selections remain empty.
+- Immutable scan snapshots, scan and task lifecycle rules, stable task and check
+  identities, and PostgreSQL persistence through revision `0007_assessment`.
 
-Acceptance:
-- Modules cannot access DB or bypass HTTP policy.
-- Task identities are stable.
-- Completed checks are not repeated on resume without explicit retry.
-- Scope/authorization changes require revalidation.
-- Cancellation and process interruption tests pass.
+See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md).
 
-## Milestone 8 — Initial assessment modules
+## Deferred — Milestone 8B: Scan execution and lifecycle orchestration
+
+- Wire the execution context through centralized, budgeted HTTP and bounded
+  asynchronous scheduling.
+- Confirm active authorization before execution and revalidate current policy
+  and approvals before resuming.
+- Implement task claiming, cancellation, pause, interruption recovery, and resume.
+- Verify that resume preserves completed check outcomes and handles interruptions.
+
+## Deferred — Initial assessment modules
 
 Implement one module at a time behind the stable module contract:
 1. HTTP methods and basic security misconfiguration.

@@ -1,0 +1,239 @@
+"""Assessment persistence on the shared catalog metadata."""
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from apimap.infrastructure.database.catalog_models import CatalogBase
+
+
+class AssessmentProfileRow(CatalogBase):
+    __tablename__ = "assessment_profiles"
+    __table_args__ = (
+        UniqueConstraint("project_id", "id", name="uq_assessment_profiles_ownership"),
+        UniqueConstraint("project_id", "name", name="uq_assessment_profiles_name"),
+        CheckConstraint("length(btrim(name)) > 0", name="ck_assessment_profiles_name"),
+        CheckConstraint("updated_at >= created_at", name="ck_assessment_profiles_timestamps"),
+        CheckConstraint(
+            "jsonb_typeof(configuration) = 'object' AND "
+            "octet_length(configuration::text) <= 131072",
+            name="ck_assessment_profiles_configuration",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", name="fk_assessment_profiles_project", ondelete="RESTRICT")
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    configuration: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+_ERROR_CHECK = (
+    "error_code IS NULL OR (status = 'failed' AND error_code IN "
+    "('internal','policy','budget','prerequisite','transport'))"
+)
+_MODULE_CHECK = (
+    "module_id ~ '^[a-z0-9]+(-[a-z0-9]+)*$' AND "
+    "module_version ~ '^(0|[1-9][0-9]{0,5})([.](0|[1-9][0-9]{0,5})){2}$'"
+)
+
+
+class ScanRow(CatalogBase):
+    __tablename__ = "scans"
+    __table_args__ = (
+        UniqueConstraint("project_id", "target_id", "id", name="uq_scans_ownership"),
+        ForeignKeyConstraint(
+            ("project_id", "target_id"),
+            ("targets.project_id", "targets.id"),
+            name="fk_scans_target",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ("project_id", "assessment_profile_id"),
+            ("assessment_profiles.project_id", "assessment_profiles.id"),
+            name="fk_scans_profile",
+            ondelete="SET NULL (assessment_profile_id)",
+        ),
+        CheckConstraint("mode IN ('passive','active')", name="ck_scans_mode"),
+        CheckConstraint(
+            "(status IN ('created','queued') AND started_at IS NULL AND completed_at IS NULL) OR "
+            "(status = 'running' AND started_at IS NOT NULL AND completed_at IS NULL) OR "
+            "(status = 'completed' AND started_at IS NOT NULL AND completed_at IS NOT NULL) OR "
+            "(status IN ('failed','cancelled','interrupted') AND completed_at IS NOT NULL)",
+            name="ck_scans_status",
+        ),
+        CheckConstraint(
+            "started_at >= created_at AND completed_at >= coalesce(started_at, created_at)",
+            name="ck_scans_timestamps",
+        ),
+        CheckConstraint(_ERROR_CHECK, name="ck_scans_error"),
+        CheckConstraint(
+            "jsonb_typeof(configuration_snapshot) = 'object' AND "
+            "octet_length(configuration_snapshot::text) <= 524288",
+            name="ck_scans_configuration",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(authorization_context) = 'object' AND "
+            "octet_length(authorization_context::text) <= 262144",
+            name="ck_scans_authorization",
+        ),
+        Index("ix_scans_target_created", "project_id", "target_id", "created_at", "id"),
+        Index("ix_scans_profile", "project_id", "assessment_profile_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(Uuid)
+    target_id: Mapped[UUID] = mapped_column(Uuid)
+    assessment_profile_id: Mapped[UUID | None] = mapped_column(Uuid)
+    mode: Mapped[str] = mapped_column(String(7))
+    status: Mapped[str] = mapped_column(String(11))
+    configuration_snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
+    authorization_context: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(16))
+
+
+class ScanTaskRow(CatalogBase):
+    __tablename__ = "scan_tasks"
+    __table_args__ = (
+        UniqueConstraint("scan_id", "task_key", name="uq_scan_tasks_key"),
+        UniqueConstraint(
+            "project_id",
+            "target_id",
+            "scan_id",
+            "id",
+            "module_id",
+            "module_version",
+            name="uq_scan_tasks_ownership",
+        ),
+        ForeignKeyConstraint(
+            ("project_id", "target_id", "scan_id"),
+            ("scans.project_id", "scans.target_id", "scans.id"),
+            name="fk_scan_tasks_scan",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ("project_id", "target_id", "endpoint_id"),
+            ("endpoints.project_id", "endpoints.target_id", "endpoints.id"),
+            name="fk_scan_tasks_endpoint",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(_MODULE_CHECK, name="ck_scan_tasks_module"),
+        CheckConstraint(
+            "(kind = 'target' AND endpoint_id IS NULL) OR "
+            "(kind = 'endpoint' AND endpoint_id IS NOT NULL)",
+            name="ck_scan_tasks_subject",
+        ),
+        CheckConstraint(
+            "task_key = module_id || '@' || module_version || ':' || "
+            "coalesce('endpoint:' || endpoint_id::text, 'target')",
+            name="ck_scan_tasks_key",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND attempt_count = 0 "
+            "AND started_at IS NULL AND completed_at IS NULL) OR "
+            "(status = 'running' AND attempt_count BETWEEN 1 AND 16 "
+            "AND started_at IS NOT NULL AND completed_at IS NULL) OR "
+            "(status IN ('completed','failed') AND attempt_count BETWEEN 1 AND 16 "
+            "AND started_at IS NOT NULL AND completed_at IS NOT NULL) OR "
+            "(status = 'skipped' AND completed_at IS NOT NULL AND "
+            "((attempt_count = 0 AND started_at IS NULL) OR "
+            "(attempt_count BETWEEN 1 AND 16 AND started_at IS NOT NULL)))",
+            name="ck_scan_tasks_status",
+        ),
+        CheckConstraint("completed_at >= started_at", name="ck_scan_tasks_timestamps"),
+        CheckConstraint(_ERROR_CHECK, name="ck_scan_tasks_error"),
+        Index("ix_scan_tasks_scan_status", "scan_id", "status", "task_key"),
+        Index("ix_scan_tasks_endpoint", "project_id", "target_id", "endpoint_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(Uuid)
+    target_id: Mapped[UUID] = mapped_column(Uuid)
+    scan_id: Mapped[UUID] = mapped_column(Uuid)
+    endpoint_id: Mapped[UUID | None] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(String(8))
+    module_id: Mapped[str] = mapped_column(String(63))
+    module_version: Mapped[str] = mapped_column(String(20))
+    task_key: Mapped[str] = mapped_column(String(130))
+    status: Mapped[str] = mapped_column(String(9))
+    attempt_count: Mapped[int] = mapped_column(SmallInteger)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(16))
+
+
+class CheckExecutionRow(CatalogBase):
+    __tablename__ = "check_executions"
+    __table_args__ = (
+        UniqueConstraint("scan_task_id", "check_key", name="uq_check_executions_key"),
+        ForeignKeyConstraint(
+            ("project_id", "target_id", "scan_id", "scan_task_id", "module_id", "module_version"),
+            (
+                "scan_tasks.project_id",
+                "scan_tasks.target_id",
+                "scan_tasks.scan_id",
+                "scan_tasks.id",
+                "scan_tasks.module_id",
+                "scan_tasks.module_version",
+            ),
+            name="fk_check_executions_task",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("check_key ~ '^[a-z0-9]+(-[a-z0-9]+)*$'", name="ck_check_executions_key"),
+        CheckConstraint(
+            "status IN ('passed','finding','inconclusive','skipped','error')",
+            name="ck_check_executions_status",
+        ),
+        CheckConstraint("completed_at >= started_at", name="ck_check_executions_timestamps"),
+        CheckConstraint(
+            "CASE WHEN jsonb_typeof(result) = 'object' THEN "
+            "octet_length(result::text) <= 1024 AND "
+            "result - ARRAY['reason','severity','confidence','http_status'] = '{}'::jsonb AND "
+            "coalesce(result->>'reason' IN ('expectation-met','expectation-unmet',"
+            "'insufficient-data','prerequisite-unmet','policy-denied','budget-exhausted',"
+            "'transport-error','internal-error'), false) AND "
+            "(result->>'http_status' IS NULL OR (jsonb_typeof(result->'http_status') = 'number' "
+            "AND result->>'http_status' ~ '^[1-5][0-9]{2}$')) AND "
+            "(CASE WHEN status = 'finding' THEN "
+            "coalesce(result->>'severity' IN ('informational','low','medium','high','critical') "
+            "AND result->>'confidence' IN ('low','medium','high'), false) "
+            "ELSE result->>'severity' IS NULL AND result->>'confidence' IS NULL END) "
+            "ELSE false END",
+            name="ck_check_executions_result",
+        ),
+        Index("ix_check_executions_scan_status", "scan_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(Uuid)
+    target_id: Mapped[UUID] = mapped_column(Uuid)
+    scan_id: Mapped[UUID] = mapped_column(Uuid)
+    scan_task_id: Mapped[UUID] = mapped_column(Uuid)
+    module_id: Mapped[str] = mapped_column(String(63))
+    module_version: Mapped[str] = mapped_column(String(20))
+    check_key: Mapped[str] = mapped_column(String(63))
+    status: Mapped[str] = mapped_column(String(12))
+    result: Mapped[dict[str, object]] = mapped_column(JSONB)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

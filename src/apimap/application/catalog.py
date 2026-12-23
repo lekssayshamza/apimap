@@ -327,7 +327,9 @@ class Catalog(CatalogSelection):
         async with catalog_transaction(self._options) as repository:
             owner = await self._project(repository, project)
             selected = await self._target(repository, owner, target) if target is not None else None
-            counts = await repository.dependent_counts(owner.id, selected.id if selected else None)
+            target_id = selected.id if selected else None
+            await repository.ensure_assessment_deletion_allowed(owner.id, target_id)
+            counts = await repository.dependent_counts(owner.id, target_id)
             return Deletion(owner, selected, *counts)
 
     async def delete(self, plan: Deletion, confirmed_id: UUID) -> None:

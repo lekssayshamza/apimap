@@ -107,59 +107,43 @@ Deletion cascades from target to profile to credential. Audit events retain an o
 profile UUID without a foreign key so deletion preserves history.
 See the [authentication guide](AUTHENTICATION.md) for associated data and key storage.
 
-### Assessment profile
-- `id`
-- `project_id NULL` for global built-ins or project-specific profile
-- `name`
-- `description`
-- `is_builtin`
-- `configuration JSONB`
-- `created_at`, `updated_at`
+### Assessment profiles
 
-Built-ins must not be modified in place. Users can copy them.
+`assessment_profiles` stores custom definitions with UUIDs, owning project UUID,
+normalized name, optional description, timestamps, and a bounded JSONB configuration
+object. Names are unique within each project. Built-in presets live in code.
+The project foreign key restricts deletion until its custom profiles are removed.
 
-### Scan
-- `id`
-- `project_id`
-- `target_id`
-- `assessment_profile_id NULL`
-- `mode`
-- `status`
-- `configuration_snapshot JSONB`
-- `authorization_context JSONB` (non-secret metadata only)
-- `started_at`, `completed_at`
-- counters and error summary
+### Scans
 
-Store project ID and target ID, and enforce that the target belongs to that project using composite constraints.
+`scans` stores scan UUID, project and target UUIDs, optional live custom profile UUID,
+mode, status, timestamps, and an optional fixed failure code. A composite target
+foreign key enforces ownership. A composite profile foreign key clears only the live
+profile UUID when the profile is deleted. Both JSONB snapshots remain immutable,
+including through SQL updates. The configuration snapshot retains the original
+profile identity and settings, selected module versions, check keys, task kinds,
+endpoint UUIDs, and authentication profile UUIDs. The authorization object records
+effective scope, local actor UID, and active acknowledgment time when applicable.
 
-### Scan task
-- `id`
-- `project_id`
-- `target_id`
-- `scan_id`
-- `endpoint_id`
-- stable `task_key`
-- `status`
-- `attempt_count`
-- `started_at`, `completed_at`
-- `last_error_code` and sanitized error summary
+### Scan tasks
 
-Unique `(scan_id, task_key)`.
+`scan_tasks` stores task UUID, project, target, and scan UUIDs, module ID and version,
+task kind, stable task key, status, attempts, timestamps, and an optional fixed
+failure code. The composite scan foreign key enforces project and target ownership.
+The endpoint foreign key includes the project and target. A check constraint
+requires an endpoint UUID for endpoint tasks and a null reference for target tasks.
+The database enforces uniqueness of `(scan_id, task_key)` and checks that the key
+uses the stored module ID, version, and subject. The storage attempt bound is 16.
+M8A exposes a single attempt per task.
 
-### Check execution
-- `id`
-- `project_id`
-- `target_id`
-- `scan_id`
-- `scan_task_id`
-- `module_id`
-- `module_version`
-- `check_key`
-- `status`
-- `result JSONB` (bounded, sanitized)
-- `started_at`, `completed_at`
+### Check executions
 
-Use stable unique keys to make resume/idempotency safe.
+`check_executions` stores check UUID, project, target, scan and task UUIDs, module ID
+and version, check key, outcome, timestamps, and a bounded structured JSONB result.
+Its composite foreign key includes both ownership and module identity. Its
+`(scan_task_id, check_key)` pair is unique. The repository validates check
+membership against the pinned scan declaration. The database checks the result
+object's size, field names, and allowed reason, rating, and HTTP status values.
 
 ### Finding
 - `id`
@@ -251,9 +235,8 @@ Initial candidates:
 - endpoints unique `(target_id, method, normalized_path)`
 - endpoints `(target_id, approval_status)`
 - discoveries `(target_id, started_at DESC)`
-- scans `(target_id, started_at DESC)`
-- scans `(project_id, status)`
-- scan_tasks `(scan_id, status)`
+- scans `(project_id, target_id, created_at, id)` and `(project_id, assessment_profile_id)`
+- scan_tasks `(scan_id, status, task_key)` and `(project_id, target_id, endpoint_id)`
 - check_executions `(scan_id, status)`
 - findings `(target_id, current_status, severity)`
 - findings `(target_id, fingerprint)` unique as appropriate
@@ -267,7 +250,8 @@ Validate indexes against actual query patterns. Avoid indexing every JSONB field
 ## 5. Transactions and concurrency
 
 - Multi-record operations use explicit transactions.
-- Scan task claiming must be concurrency-safe.
+- Assessment writes lock the parent scan for task and check updates. Task creation returns the existing stable identity. Check creation returns an identical observation or rejects a conflict.
+- Future scan task claiming must be concurrency-safe.
 - Use row locks or atomic status transitions to prevent two workers from claiming the same task.
 - Evidence file writes should use a temporary file, fsync where appropriate, atomic rename, then metadata commit with reconciliation strategy.
 - A crash must not leave a committed evidence reference to a partial object.
@@ -296,7 +280,9 @@ Requirements:
 
 - Archive projects/targets by default.
 - Permanent deletion requires explicit confirmation.
-- Scan deletion removes scan tasks, check executions, scan observations, and report metadata if policy says reports are scan-owned.
+- A project or target with scan history can be archived. Its history prevents
+  permanent deletion in M8A. Custom profiles can be deleted independently.
+- Future retention workflows must account for all dependent assessment records.
 - Preserve logical findings if they have observations from other scans.
 - If a finding has no remaining observations, mark it historical/unobserved or delete it according to an explicit policy; never silently leave a misleading active status.
 - Delete an evidence object only when no metadata record references its hash.
@@ -306,6 +292,9 @@ Requirements:
 
 - Alembic owns all schema changes.
 - `0001_workspace` is the original baseline. `0002_catalog` adds projects, targets, scope rules, and audit events. `0003_inventory` adds endpoints, endpoint sources, and nullable endpoint UUIDs on audit events.
+- `0007_assessment` extends `0006_authentication` with the four assessment tables.
+  An empty assessment schema can be downgraded. The downgrade locks the tables
+  and refuses to drop them when assessment records exist.
 - No automatic destructive schema reset.
 - `doctor` reports migration drift but does not silently mutate.
 - Backups must include PostgreSQL data, evidence objects, configuration needed for recovery, and separately protected encryption key material.

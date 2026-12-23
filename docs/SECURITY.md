@@ -126,6 +126,23 @@ Do not automatically retry non-idempotent requests. Avoid changing state during 
 - Endpoint approval and target authorization are separate controls.
 - Auto-approval never implies permission for active testing.
 
+M8A records the local actor UID, effective scope, selected endpoint and authentication
+UUIDs, and an explicit acknowledgment timestamp for active plans. These records
+capture plan creation. M8B is responsible for confirmation at execution time and
+revalidation against current scope, approvals, authentication references, and limits.
+
+The module contract provides endpoint-scoped HTTP access and opaque authentication
+references. The future HTTP adapter owns credential attachment, live authorization,
+and budget enforcement. Module code is trusted built-in Python. The typed
+context boundary gives it no persistence, credential retrieval, or filesystem
+capability and does not constitute a sandbox.
+
+Assessment configuration permits switches and bounded integers declared in code.
+Snapshots retain query-free scope roots, normalized rules, and stable IDs. Profile
+names and registered scope paths are public metadata. Check results accept only
+fixed reason codes, ratings, and an optional numeric HTTP status. The application
+and database reject free-form result fields, including headers, cookies, and bodies.
+
 ## 7. Evidence and redaction
 
 Sanitize before persistence:

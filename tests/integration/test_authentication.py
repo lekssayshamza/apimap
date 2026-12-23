@@ -81,7 +81,7 @@ def test_revision_upgrade_and_key_loss(postgres_url: URL) -> None:
     assert _revision(postgres_url) == "0005_discovery"
     initialized = run_cli("init", "--mode", "external", "--non-interactive", "--yes")
     assert initialized.returncode == 0, initialized.stderr
-    assert _revision(postgres_url) == "0006_authentication"
+    assert _revision(postgres_url) == "0007_assessment"
     paths = resolve_workspace()
     key_file = paths.credential_key_file
     key = key_file.read_bytes()
@@ -336,4 +336,4 @@ def test_concurrent_init_preserves_a_single_key(postgres_url: URL) -> None:
     repeated = run_cli("init", "--mode", "external", "--non-interactive", "--yes")
     assert repeated.returncode == 0
     assert path.read_bytes() == key and path.stat().st_ino == inode
-    assert _revision(postgres_url) == "0006_authentication"
+    assert _revision(postgres_url) == "0007_assessment"
