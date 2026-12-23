@@ -6,6 +6,7 @@ import socket
 import ssl
 from base64 import b64encode
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from enum import StrEnum
 from ipaddress import IPv6Address, ip_address
@@ -74,6 +75,7 @@ class TransportError(StrEnum):
     TIMEOUT = "The request timed out."
     TLS_FAILED = "The TLS connection could not be verified."
     HTTP_FAILED = "The HTTP exchange failed or returned an invalid response."
+    BYTE_BUDGET_EXHAUSTED = "The cumulative response-byte budget is exhausted."
     RESPONSE_TOO_LARGE = "The response exceeds the configured size limit."
     CONTENT_ENCODING = "The server returned an unsupported content encoding."
     INVALID_REDIRECT = "The response has an invalid redirect location."
@@ -227,7 +229,15 @@ class _Hop:
     error: TransportError | None = None
 
 
-async def _read_response(response: aiohttp.ClientResponse, limit: int) -> _Hop:
+@dataclass
+class _ByteBudget:
+    remaining: int
+    consumed: int = 0
+
+
+async def _read_response(
+    response: aiohttp.ClientResponse, limit: int, budget: _ByteBudget | None = None
+) -> _Hop:
     if response.status in _REDIRECTS:
         locations = response.headers.getall("Location", [])
         if len(locations) != 1:
@@ -237,6 +247,12 @@ async def _read_response(response: aiohttp.ClientResponse, limit: int) -> _Hop:
     media = response.headers.get("Content-Type", "").partition(";")[0].strip().lower()
     content_type = media if _MEDIA_TYPE.fullmatch(media) else None
     length = response.content_length
+    allowance = min(limit, budget.remaining) if budget is not None else limit
+    size_error = (
+        TransportError.BYTE_BUDGET_EXHAUSTED
+        if budget is not None and budget.remaining <= limit
+        else TransportError.RESPONSE_TOO_LARGE
+    )
     headers: list[tuple[str, str]] = []
     if content_type:
         headers.append(("Content-Type", content_type))
@@ -247,13 +263,20 @@ async def _read_response(response: aiohttp.ClientResponse, limit: int) -> _Hop:
     encoding = response.headers.getall("Content-Encoding", [])
     if encoding and [value.strip().lower() for value in encoding] != ["identity"]:
         error = TransportError.CONTENT_ENCODING
-    elif length is not None and length > limit:
-        error = TransportError.RESPONSE_TOO_LARGE
+    elif length is not None and length > allowance:
+        error = size_error
     else:
-        async for chunk in response.content.iter_chunked(min(65536, limit + 1)):
-            if len(body) + len(chunk) > limit:
-                error = TransportError.RESPONSE_TOO_LARGE
+        while not response.content.at_eof():
+            remaining = allowance - len(body)
+            if remaining == 0:
+                error = size_error
                 break
+            chunk = await response.content.read(min(65536, remaining))
+            if not chunk:
+                break
+            if budget is not None:
+                budget.remaining -= len(chunk)
+                budget.consumed += len(chunk)
             body.extend(chunk)
     return _Hop(
         response.status,
@@ -274,7 +297,14 @@ class HTTPTransport:
         limits: TransportLimits = TransportLimits(),
         lookup: AddressLookup = _system_lookup,
         allow_url: Callable[[Target, NormalizedURL], bool] | None = None,
+        max_total_bytes: int | None = None,
     ) -> None:
+        if max_total_bytes is not None and (
+            type(max_total_bytes) is not int or not 1 <= max_total_bytes <= 8 * 1024 * 1024
+        ):
+            raise ValueError("The cumulative response-byte budget is outside its supported range.")
+        self._byte_budget = _ByteBudget(max_total_bytes) if max_total_bytes is not None else None
+        self._byte_lock = asyncio.Lock()
         self._load_scope = load_scope
         self._lookup = lookup
         self._allow_url = allow_url
@@ -284,6 +314,11 @@ class HTTPTransport:
         self._requests = 0
         self._tls = ssl.create_default_context()
         self._user_agent = f"APIMAP/{installed_distribution().version}"
+
+    @property
+    def downloaded_bytes(self) -> int:
+        """Body bytes consumed by a transport configured with a cumulative allowance."""
+        return self._byte_budget.consumed if self._byte_budget is not None else 0
 
     async def _authorize(self, context: TargetContext, url: NormalizedURL) -> Target:
         while True:
@@ -361,7 +396,7 @@ class HTTPTransport:
                 URL(url.text, encoded=True), allow_redirects=False, headers=headers
             ) as response,
         ):
-            return await _read_response(response, limits.max_response_bytes)
+            return await _read_response(response, limits.max_response_bytes, self._byte_budget)
 
     async def get(self, context: TargetContext, url: str) -> TransportResponse:
         """Fetch one explicit URL and permitted redirects, with query-free diagnostics."""
@@ -388,10 +423,16 @@ class HTTPTransport:
                 raise _Failure(TransportError.AUTH_TLS_REQUIRED)
             headers = _credential_headers(credentials) if credentials is not None else ()
             seen = {candidate.text}
-            async with asyncio.timeout(self._limits.total_timeout), self._slots:
+            async with (
+                asyncio.timeout(self._limits.total_timeout),
+                self._slots,
+                self._byte_lock if self._byte_budget is not None else AsyncExitStack(),
+            ):
                 while True:
                     final_url = candidate.origin + candidate.path
                     hop = None
+                    if self._byte_budget is not None and self._byte_budget.remaining == 0:
+                        raise _Failure(TransportError.BYTE_BUDGET_EXHAUSTED)
                     target = await self._authorize(context, candidate)
                     hop = await self._exchange(candidate, target, headers)
                     if hop.location is None:

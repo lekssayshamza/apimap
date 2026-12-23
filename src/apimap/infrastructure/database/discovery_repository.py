@@ -13,6 +13,7 @@ from apimap.infrastructure.database.catalog_repository import catalog_session
 from apimap.infrastructure.database.discovery_models import DiscoveryCandidateRow, DiscoveryRunRow
 from apimap.infrastructure.database.inventory_repository import InventoryRepository
 from apimap.infrastructure.database.session import DatabaseOptions
+from apimap.shared.exceptions import InputError
 
 
 @asynccontextmanager
@@ -46,6 +47,15 @@ class DiscoveryRepository(InventoryRepository):
             .with_for_update()
         )
 
+    async def executable_run(
+        self, project_id: UUID, identifier: UUID, *, pending: bool = False
+    ) -> DiscoveryRunRow:
+        row = await self.run(project_id, identifier)
+        expected = RunStatus.PENDING if pending else RunStatus.RUNNING
+        if row is None or row.status != expected:
+            raise InputError("The discovery run is no longer executable.")
+        return row
+
     async def runs(self, project_id: UUID) -> list[dict[str, object]]:
         rows = await self._session.scalars(
             select(DiscoveryRunRow)
@@ -69,8 +79,28 @@ class DiscoveryRepository(InventoryRepository):
     async def save_candidates(
         self, run: DiscoveryRunRow, candidates: tuple[Candidate, ...]
     ) -> None:
+        if run.status != RunStatus.RUNNING:
+            raise InputError("Candidate progress requires a running discovery run.")
+        if not candidates:
+            return
         now = datetime.now(UTC)
+        stored = await self._session.scalars(
+            select(DiscoveryCandidateRow).where(
+                DiscoveryCandidateRow.project_id == run.project_id,
+                DiscoveryCandidateRow.target_id == run.target_id,
+                DiscoveryCandidateRow.run_id == run.id,
+                DiscoveryCandidateRow.url.in_([candidate.url for candidate in candidates]),
+            )
+        )
+        existing = {(row.url, row.method): row for row in stored}
         for candidate in candidates:
+            previous = existing.get((candidate.url, candidate.method))
+            if previous is not None:
+                details = candidate.model_dump(mode="json")
+                if previous.details != details:
+                    previous.last_seen_at = now
+                    previous.details = details
+                continue
             self._session.add(
                 DiscoveryCandidateRow(
                     id=uuid4(),

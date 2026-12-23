@@ -52,3 +52,14 @@ Results contain the last evaluated URL and redirect history with queries removed
 - An offline scope decision checks a URL. It cannot establish where the URL will connect. The transport combines scope with address validation and verified TLS where applicable. These controls do not provide complete SSRF protection.
 
 See [ADR 0005](adr/0005-http-transport.md) for dependency and connector decisions.
+
+## Optional cumulative response allowance
+
+The constructor accepts `max_total_bytes` for a strict consumed-body allowance per
+transport instance. It retains the existing per-response maximum. Bounded transports
+serialize calls, reject oversized declared lengths, and never read a chunk larger than
+the remaining body allowance. Read bytes remain charged when a request fails or is
+cancelled. `downloaded_bytes` reports that consumed count. Unbounded instances keep
+their existing concurrency and limits. Redirect bodies are discarded without reads.
+This allowance bounds application body consumption. Socket buffers and in-flight network
+bytes, headers, and TLS framing are outside this accounting.

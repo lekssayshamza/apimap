@@ -299,3 +299,9 @@ invocation-scoped transactions. The infrastructure credential module owns key I/
 AES-GCM operations. The authentication domain validates data before encryption and after
 decryption. The CLI owns masked input and status presentation.
 See the [authentication guide](AUTHENTICATION.md).
+
+## Controlled crawling
+
+The existing discovery engine owns bounded breadth-first queues, candidate merging, and validation eligibility. The application supplies the existing secure transport and a checkpoint callback. New workflows restrict every hop to the registered origin. Checkpoints reuse the discovery repository and existing candidate identity.
+
+See the [controlled crawling guide](CONTROLLED_CRAWLING.md).

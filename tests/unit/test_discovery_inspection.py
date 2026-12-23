@@ -114,7 +114,12 @@ def test_methods_deduplicate_sources_and_preserve_unknown_methods() -> None:
             media, body = responses[url.removeprefix("https://example.test")]
             return Resource(url=url, content_type=media, body=body.encode())
 
-        result = await discover("https://example.test/", tuple(M), DiscoveryLimits(), fetch)
+        result = await discover(
+            "https://example.test/",
+            (M.ROOT, M.ROBOTS, M.SITEMAP, M.JAVASCRIPT),
+            DiscoveryLimits(),
+            fetch,
+        )
         assert len(requests) == 5 and len(result.candidates) == 3
         unknown_users = next(c for c in result.candidates if len(c.sources) == 3)
         assert unknown_users.method is None
@@ -141,7 +146,10 @@ def test_limits_and_independent_failure() -> None:
         assert result.outcomes[M.ROBOTS].status == "FAILED"
         assert len(result.candidates) <= 1
         result = await discover(
-            "https://example.test/", tuple(M), DiscoveryLimits(max_resources=1), fetch
+            "https://example.test/",
+            (M.ROOT, M.ROBOTS, M.SITEMAP, M.JAVASCRIPT),
+            DiscoveryLimits(max_resources=1),
+            fetch,
         )
         assert result.limited and result.resources == 1
 
@@ -204,7 +212,7 @@ def test_aggregate_budget_discards_crossing_response_and_stops_fetching() -> Non
         )
         assert requests == [origin + "/", origin + "/robots.txt"]
         assert [candidate.url for candidate in result.candidates] == [origin + "/api/retained"]
-        assert 1024 < result.downloaded_bytes < 2048
+        assert result.downloaded_bytes == 1024
         assert result.limited
         assert result.outcomes[M.ROBOTS].status == "FAILED"
         assert result.outcomes[M.SITEMAP].status == "SKIPPED"

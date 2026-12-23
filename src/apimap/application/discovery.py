@@ -10,6 +10,7 @@ from apimap.application.catalog import Catalog
 from apimap.discovery.engine import discover
 from apimap.domain.catalog import Status, Target, TargetContext
 from apimap.domain.discovery import (
+    Candidate,
     DiscoveryLimits,
     DiscoveryMethod,
     DiscoveryResult,
@@ -27,7 +28,7 @@ from apimap.domain.endpoints import (
 from apimap.domain.scope import TargetScope, evaluate_scope
 from apimap.domain.urls import NormalizedURL, parse_url
 from apimap.infrastructure.database.discovery_repository import discovery_transaction
-from apimap.infrastructure.http_transport import HTTPTransport, TransportLimits
+from apimap.infrastructure.http_transport import HTTPTransport, TransportError, TransportLimits
 from apimap.shared.exceptions import ApimapError, InputError
 
 
@@ -49,15 +50,46 @@ class Discovery(Catalog):
             target = await self._target(repository, project, target_name, active=True)
             identifier = await repository.create_run(target, methods, limits)
         context = TargetContext(project.id, target.id)
+        extended = bool(set(methods) & {DiscoveryMethod.CRAWL, DiscoveryMethod.VALIDATE})
+
+        def allowed_host(current: Target, url: NormalizedURL) -> bool:
+            if extended:
+                return url.origin == current.root.origin == target.root.origin
+            return _discovery_host(current, url)
+
+        saved: dict[tuple[str, str | None], Candidate] = {}
+
+        async def checkpoint(result: DiscoveryResult) -> None:
+            changed = tuple(
+                candidate
+                for candidate in result.candidates
+                if saved.get((candidate.url, candidate.method)) != candidate
+            )
+            async with discovery_transaction(self._options) as repository:
+                await self._project(repository, project.id, write=True)
+                row = await repository.executable_run(project.id, identifier)
+                await repository.save_candidates(row, changed)
+                row.details = {
+                    **row.details,
+                    "resources": result.resources,
+                    "candidates": len(result.candidates),
+                    "downloaded_bytes": result.downloaded_bytes,
+                    "outcomes": {
+                        method: outcome.model_dump(mode="json")
+                        for method, outcome in result.outcomes.items()
+                    },
+                }
+            saved.update(((candidate.url, candidate.method), candidate) for candidate in changed)
+
         try:
             async with discovery_transaction(self._options) as repository:
-                row = await repository.run(project.id, identifier)
-                assert row is not None
+                row = await repository.executable_run(project.id, identifier, pending=True)
                 row.status = RunStatus.RUNNING
 
             transport = HTTPTransport(
                 self.transport_scope,
-                allow_url=_discovery_host,
+                allow_url=allowed_host,
+                max_total_bytes=limits.max_total_bytes,
                 limits=TransportLimits(
                     max_response_bytes=limits.max_response_bytes,
                     request_budget=limits.max_resources,
@@ -71,17 +103,40 @@ class Discovery(Catalog):
                     or current.project_status != Status.ACTIVE
                 ):
                     raise InputError("The project or target is no longer active.")
+                before = transport.downloaded_bytes
                 response = await transport.get(context, url)
-                if response.error or response.status != 200 or response.final_url is None:
+                consumed = transport.downloaded_bytes - before
+                if (
+                    not extended
+                    and consumed == 0
+                    and (
+                        response.error
+                        not in {
+                            TransportError.BYTE_BUDGET_EXHAUSTED,
+                            TransportError.RESPONSE_TOO_LARGE,
+                            TransportError.BUDGET_EXHAUSTED,
+                        }
+                        and (response.error or response.status != 200 or response.final_url is None)
+                    )
+                ):
                     # A lifecycle change during redirects is detected before another resource.
                     return None
                 return Resource(
-                    url=response.final_url,
+                    url=response.final_url or parse_url(url).origin + parse_url(url).path,
+                    status=response.status or 0,
+                    downloaded_bytes=consumed,
+                    error=response.error.name if response.error else None,
                     content_type=response.content_type or "",
                     body=response.body,
                 )
 
-            result = await discover(target.root.text, methods, limits, fetch)
+            result = await discover(
+                target.root.text,
+                methods,
+                limits,
+                fetch,
+                **({"checkpoint": checkpoint} if extended else {}),
+            )
             return await self._finish(context, identifier, result)
         except asyncio.CancelledError:
             with suppress(ApimapError):
@@ -107,6 +162,7 @@ class Discovery(Catalog):
         async with discovery_transaction(self._options) as repository:
             project = await self._project(repository, write=True, active=True)
             target = await self._target(repository, project, context.target_id, active=True)
+            row = await repository.executable_run(project.id, identifier)
             scope = TargetScope(target, project.status, await repository.rules(target))
             registrations = []
             for candidate in result.candidates:
@@ -136,8 +192,6 @@ class Discovery(Catalog):
                     )
                 )
             persisted = await repository.register(target, tuple(registrations))
-            row = await repository.run(project.id, identifier)
-            assert row is not None
             await repository.save_candidates(row, result.candidates)
             errors = sum(outcome.errors for outcome in result.outcomes.values())
             successes = sum(outcome.resources for outcome in result.outcomes.values())

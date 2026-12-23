@@ -211,3 +211,9 @@ Use controlled local test servers only.
 Milestone 5 routes every request through the existing transport, with fresh target scope and lifecycle. It never changes network exceptions. Only registered root, well-known robots/sitemap, declared sitemaps, and root-referenced scripts are fetched. Candidate queries are removed and credentials rejected. Unknown methods remain candidates. Known-method endpoints require scope validation and enter pending review.
 
 See the [passive discovery guide](PASSIVE_DISCOVERY.md).
+
+## Controlled GET workflows
+
+Crawling and GET validation require explicit selection and existing discovery authorization. The application constrains every hop to the original origin in addition to current target scope. Form actions are retained as candidates and excluded from automatic validation. Discovery uses the unauthenticated transport path, and validation stores status and safe metadata only.
+
+See the [controlled crawling guide](CONTROLLED_CRAWLING.md).

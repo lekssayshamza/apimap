@@ -15,10 +15,11 @@ from ipaddress import IPv6Address, ip_address
 from itertools import pairwise
 from pathlib import Path
 from time import monotonic
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from aiohttp import web
+from aiohttp import StreamReader, web
 
 from apimap.domain import scope as scope_module
 from apimap.domain import urls
@@ -879,5 +880,107 @@ def test_authenticated_redirect_rejects_other_origin_and_cleartext_dns_name() ->
                 context, scope = scope_at(dns_url, loopback=True)
                 blocked = await transport(scope).get_authenticated(context, dns_url, credentials)
                 assert blocked.error is TransportError.AUTH_TLS_REQUIRED
+
+    asyncio.run(exercise())
+
+
+def test_cumulative_body_budget_is_strict_and_survives_failed_reads() -> None:
+    async def exercise() -> None:
+        hits = []
+
+        async def handle(request: web.Request) -> web.StreamResponse:
+            hits.append(request.path)
+            if request.path == "/small":
+                return web.Response(body=b"a" * 6)
+            response = web.StreamResponse()
+            await response.prepare(request)
+            await response.write(b"b" * 10)
+            return response
+
+        async with server(handle) as port:
+            root = f"http://127.0.0.1:{port}/"
+            context, scope = scope_at(root, loopback=True)
+
+            async def load(_: TargetContext) -> TargetScope:
+                return scope
+
+            client = HTTPTransport(
+                load, max_total_bytes=10, limits=TransportLimits(min_host_interval=0)
+            )
+            first = await client.get(context, root + "small")
+            assert first.body == b"a" * 6 and client.downloaded_bytes == 6
+            overflow = await client.get(context, root + "stream")
+            assert overflow.error is TransportError.BYTE_BUDGET_EXHAUSTED
+            assert overflow.body == b"" and client.downloaded_bytes == 10
+            denied = await client.get(context, root + "small")
+            assert denied.error is TransportError.BYTE_BUDGET_EXHAUSTED
+            assert hits == ["/small", "/stream"]
+
+    asyncio.run(exercise())
+
+
+def test_declared_content_length_exceeding_cumulative_budget_never_reads_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def exercise() -> None:
+        async def handle(request: web.Request) -> web.Response:
+            return web.Response(body=b"x" * 11, headers={"Content-Length": "11"})
+
+        async with server(handle) as port:
+            root = f"http://127.0.0.1:{port}/"
+            context, scope = scope_at(root, loopback=True)
+
+            async def load(_: TargetContext) -> TargetScope:
+                return scope
+
+            client = HTTPTransport(
+                load,
+                max_total_bytes=10,
+                limits=TransportLimits(max_response_bytes=100, min_host_interval=0),
+            )
+            body_reader = AsyncMock(side_effect=AssertionError("The body must not be read."))
+            monkeypatch.setattr(StreamReader, "read", body_reader)
+            result = await client.get(context, root)
+
+            assert result.status == 200
+            assert ("Content-Length", "11") in result.headers
+            assert result.error is TransportError.BYTE_BUDGET_EXHAUSTED
+            assert result.body == b""
+            assert client.downloaded_bytes == 0
+            body_reader.assert_not_called()
+
+    asyncio.run(exercise())
+
+
+def test_cumulative_budget_serializes_competing_requests_and_preserves_redirect_limits() -> None:
+    async def exercise() -> None:
+        async def handle(request: web.Request) -> web.Response:
+            if request.path == "/redirect":
+                raise web.HTTPFound("/body")
+            return web.Response(body=b"x" * 6)
+
+        async with server(handle) as port:
+            root = f"http://127.0.0.1:{port}/"
+            context, scope = scope_at(root, loopback=True)
+
+            async def load(_: TargetContext) -> TargetScope:
+                return scope
+
+            client = HTTPTransport(
+                load,
+                max_total_bytes=10,
+                limits=TransportLimits(min_host_interval=0, request_budget=3),
+            )
+            results = await asyncio.gather(
+                client.get(context, root + "redirect"), client.get(context, root + "body")
+            )
+            assert [result.error for result in results] == [
+                None,
+                TransportError.BYTE_BUDGET_EXHAUSTED,
+            ]
+            assert client.downloaded_bytes == 6
+            assert (
+                await client.get(context, root + "body")
+            ).error is TransportError.BUDGET_EXHAUSTED
 
     asyncio.run(exercise())

@@ -316,3 +316,9 @@ Requirements:
 Revision 0005_discovery adds discovery_runs and discovery_candidates. Composite foreign keys enforce target ownership and run ownership. Candidates are unique by run, sanitized URL, and nullable method with NULLS NOT DISTINCT. JSONB holds typed source projections and run limits/outcomes. Discovery history cascades with confirmed target deletion. Existing endpoint_sources accepts passive provenance with stable fingerprints.
 
 See the [passive discovery guide](PASSIVE_DISCOVERY.md).
+
+## Crawl progress and validation
+
+Milestone 7 uses the existing discovery candidate JSON for optional validation observations. Checkpoints update existing run-owned candidate rows and retain their UUIDs and first-seen timestamps. No migration is required. Endpoint promotion continues to use the existing inventory transaction and review-preserving reconciliation.
+
+See the [controlled crawling guide](CONTROLLED_CRAWLING.md).

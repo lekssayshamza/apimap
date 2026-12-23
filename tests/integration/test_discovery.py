@@ -83,7 +83,9 @@ def test_discovery_inventory_sources_and_cli(discovery_db: URL) -> None:
                 existing = await inventory.add("local", "GET", "/api/users")
                 await inventory.review(existing.endpoint.id, ReviewStatus.REJECTED, "Keep rejected")
                 service = Discovery.from_workspace()
-                result = await service.execute("local", tuple(M), DiscoveryLimits())
+                result = await service.execute(
+                    "local", (M.ROOT, M.ROBOTS, M.SITEMAP, M.JAVASCRIPT), DiscoveryLimits()
+                )
                 assert result["status"] == "PARTIAL"  # rejected third-party asset
                 assert result["endpoints_added"] == 1
                 assert "token=secret" not in json.dumps(result)
@@ -110,7 +112,9 @@ def test_discovery_inventory_sources_and_cli(discovery_db: URL) -> None:
                     )
                     == 3
                 )
-                repeat = await service.execute("local", tuple(M), DiscoveryLimits())
+                repeat = await service.execute(
+                    "local", (M.ROOT, M.ROBOTS, M.SITEMAP, M.JAVASCRIPT), DiscoveryLimits()
+                )
                 assert repeat["endpoints_added"] == 0
                 stored = await inventory.show(existing.endpoint.id)
                 assert stored.entry.endpoint.review_status is ReviewStatus.REJECTED

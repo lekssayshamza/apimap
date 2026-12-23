@@ -10,7 +10,7 @@ import typer
 
 from apimap.application.discovery import Discovery
 from apimap.cli.commands.catalog_common import show_table, workspace_command
-from apimap.domain.discovery import DiscoveryLimits, DiscoveryMethod
+from apimap.domain.discovery import PASSIVE_METHODS, DiscoveryLimits, DiscoveryMethod
 from apimap.shared.exceptions import ExitCode, InputError
 
 
@@ -26,7 +26,15 @@ def create_discovery_cli() -> typer.Typer:
         ] = None,
         max_resources: Annotated[int, typer.Option(min=1, max=50)] = 15,
         max_candidates: Annotated[int, typer.Option(min=1, max=2000)] = 500,
-        max_assets: Annotated[int, typer.Option(min=0, max=20)] = 5,
+        max_assets: Annotated[int, typer.Option(min=0, max=20)] = 10,
+        max_depth: Annotated[int, typer.Option(min=0, max=5)] = 2,
+        max_pages: Annotated[int, typer.Option(min=1, max=100)] = 25,
+        crawl: Annotated[
+            bool, typer.Option(help="Enable bounded same-origin HTML traversal.")
+        ] = False,
+        validate_get: Annotated[
+            bool, typer.Option(help="Observe concrete GET candidates without approving endpoints.")
+        ] = False,
         format: Annotated[Literal["table", "json"], typer.Option()] = "table",
         confirm_authorized: Annotated[
             bool, typer.Option(help="Confirm authorization for bounded GET resource inspection.")
@@ -34,10 +42,17 @@ def create_discovery_cli() -> typer.Typer:
     ) -> None:
         """Inspect the root, robots, sitemaps, and root-referenced JavaScript with bounded GETs.
 
-        In-scope subdomains require target opt-in. Their candidates retain their hostnames.
+        Crawling and GET validation use the original origin, a shared request budget,
+        and no authentication. Forms remain unvalidated. Validation never approves endpoints.
+        Passive subdomain inspection requires target opt-in.
         Only root-host routes qualify for endpoint inventory promotion.
         """
         with workspace_command(context, Discovery) as (service, options):
+            methods = list(method or PASSIVE_METHODS)
+            if crawl:
+                methods.append(DiscoveryMethod.CRAWL)
+            if validate_get:
+                methods.append(DiscoveryMethod.VALIDATE)
             if not confirm_authorized and not sys.stdin.isatty():
                 raise InputError("Pass --confirm-authorized for non-interactive discovery.")
             if not confirm_authorized and not typer.confirm(
@@ -49,11 +64,13 @@ def create_discovery_cli() -> typer.Typer:
             result = async_run(
                 service.execute(
                     target,
-                    tuple(method or DiscoveryMethod),
+                    tuple(dict.fromkeys(methods)),
                     DiscoveryLimits(
                         max_resources=max_resources,
                         max_candidates=max_candidates,
                         max_assets=max_assets,
+                        max_depth=max_depth,
+                        max_pages=max_pages,
                     ),
                 )
             )

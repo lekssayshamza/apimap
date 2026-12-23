@@ -27,9 +27,10 @@ class Reference:
 
 
 class _HTML(HTMLParser):
-    def __init__(self, limit: int, deadline: float) -> None:
+    def __init__(self, limit: int, deadline: float, *, crawl: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.references: list[Reference] = []
+        self.crawl = crawl
         self.limit = limit
         self.deadline = deadline
 
@@ -39,6 +40,19 @@ class _HTML(HTMLParser):
         data = dict(attrs)
         if tag == "script" and data.get("src"):
             self.references.append(Reference(data["src"] or "", "asset", "script-src"))
+        elif self.crawl and tag == "form":
+            declared = data.get("method", "GET") or "GET"
+            try:
+                form_method = Method(declared.strip().upper())
+            except ValueError:
+                form_method = None
+            self.references.append(
+                Reference(data.get("action") or "", "form", "html-form", form_method)
+            )
+        elif self.crawl and tag == "a" and (href := data.get("href")):
+            self.references.append(Reference(href, "navigation", "html-anchor"))
+            if _API.search(href):
+                self.references.append(Reference(href, "documentation", "html-link"))
         elif tag in {"a", "link"} and (href := data.get("href")) and _API.search(href):
             self.references.append(Reference(href, "documentation", "html-link"))
         if len(self.references) > self.limit:
@@ -51,10 +65,10 @@ def inspect_resource(
     deadline = monotonic() + seconds
     text = body.decode("utf-8-sig", errors="strict")
     references: list[Reference] = []
-    if method == DiscoveryMethod.ROOT:
+    if method in {DiscoveryMethod.ROOT, DiscoveryMethod.CRAWL}:
         if content_type not in {"text/html", "application/xhtml+xml"}:
             raise ValueError("Unsupported HTML content type.")
-        parser = _HTML(limit, deadline)
+        parser = _HTML(limit, deadline, crawl=method == DiscoveryMethod.CRAWL)
         # Feed bounded chunks to provide deadline checks even with malformed markup.
         for start in range(0, len(text), 4096):
             if monotonic() > deadline:
@@ -121,6 +135,8 @@ def inspect_resource(
             for match in _CALL.finditer(line):
                 known = Method(match[2].upper()) if match[2] else None
                 tail = line[match.end() : match.end() + 256]
+                if not tail.lstrip().startswith((",", ")")):
+                    continue
                 explicit = _METHOD.search(tail.split(")", 1)[0])
                 if explicit:
                     known = Method(explicit[1].upper())

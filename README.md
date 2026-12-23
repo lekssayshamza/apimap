@@ -118,3 +118,9 @@ Run `apimap init --yes` to prepare the workspace key and apply migrations.
 endpoint can be tested with `apimap auth test PROFILE --endpoint "GET /api/me" --confirm-authorized`.
 See the [authentication guide](docs/AUTHENTICATION.md) for profile management, key recovery
 limits, and verification behavior.
+
+## Controlled crawling and GET validation
+
+Use `apimap discover run --target TARGET --crawl --validate-get --confirm-authorized` for bounded same-origin traversal and GET candidate observations. Forms remain unvalidated and observations leave endpoint review decisions intact.
+
+See the [controlled crawling guide](docs/CONTROLLED_CRAWLING.md).

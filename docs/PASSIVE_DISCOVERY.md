@@ -27,6 +27,8 @@ Calls with no reliably identified method remain unknown, including a bare `fetch
 
 ## Architecture and persistence
 
+Opt-in crawling and validation are documented in the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
 The discovery package receives a fetch callback returning a bounded domain resource. It imports neither a database implementation nor an HTTP client. Inspectors return references, the engine normalizes and deduplicates them, and the application manages transport and transactional persistence.
 
 Revision `0005_discovery` adds runs and candidates with composite project and target ownership. Candidate identity is canonical URL plus nullable method within a run, with null-aware uniqueness. Typed JSON metadata retains distinct source method, sanitized resource URL, and extraction technique. Multiple runs keep separate observations. Endpoint provenance uses the existing endpoint-source table with source type `passive` and a stable fingerprint, refreshing last-seen timestamps across runs.
@@ -37,7 +39,7 @@ PENDING commits before execution, followed by RUNNING. Final inventory writes, c
 
 ## Bounds and security
 
-Default limits are 15 resource attempts, 5 script assets, 500 candidates, 256 KiB per response, 2 MiB of processed bytes, and a cooperative one-second parsing deadline per resource. CLI resource, candidate, and asset limits have hard bounds of 50, 2,000, and 20. The Python configuration also bounds response bytes to 1 MiB, total processed bytes to 8 MiB, and parsing time to three seconds. `max_total_bytes` limits processing of successful response bodies. Discovery checks the total after a response arrives, counts and discards the body that crosses the limit, and stops scheduling further resources. The reported total can exceed the limit by at most one response body. This counter excludes unsuccessful response bodies and HTTP overhead and does not measure total network traffic. Transport request limits count redirects too.
+Default limits are 15 resource attempts, 10 script assets, 500 candidates, 256 KiB per response, 2 MiB of processed bytes, and a cooperative one-second parsing deadline per resource. CLI resource, candidate, and asset limits have hard bounds of 50, 2,000, and 20. The Python configuration also bounds response bytes to 1 MiB, total processed bytes to 8 MiB, and parsing time to three seconds. `max_total_bytes` is enforced by the transport's cumulative consumed-body allowance. Each streaming read is bounded by the remaining allowance, including partial bodies discarded on failure. Declared oversized bodies are rejected before reading. Headers, transport buffering, and bytes already in flight are outside this application byte counter. Transport request limits count redirects too.
 
 Resources are inspected sequentially. The transport provides current scope, lifecycle, address policy, verified TLS, redirects, timeout, and pacing checks. Discovery applies its host restriction before every connection, including redirects authorized by broader target scope rules. Subdomains require the existing explicit target opt-in. Robots and sitemap locations outside a target's root path remain outside scope. Discovery never broadens that path automatically.
 

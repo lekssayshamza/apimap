@@ -115,7 +115,14 @@ Acceptance:
 
 Do not claim complete API discovery.
 
-## Milestone 7 — Assessment framework and scan persistence
+## Milestone 7 — Controlled crawling and endpoint validation
+
+Implements opt-in bounded breadth-first HTML traversal, form metadata, page-referenced
+JavaScript inspection, and unauthenticated concrete GET observations. Progress uses
+existing discovery persistence. Validation leaves endpoint approval untouched.
+See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
+## Deferred — Assessment framework and scan persistence
 
 Deliverables:
 - Assessment module interface and registry.

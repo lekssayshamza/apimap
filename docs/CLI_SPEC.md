@@ -316,3 +316,9 @@ A successful scan process may contain findings and still exit 0. Finding policy 
 Use apimap discover run --target TARGET --confirm-authorized, discover list, discover show RUN_UUID, discover candidates RUN_UUID, and discover candidate CANDIDATE_UUID. Repeated --method options select root, robots, sitemap, or javascript. Run supports --format json and bounded --max-resources, --max-assets, and --max-candidates. Global --project uses existing selection.
 
 See the [passive discovery guide](PASSIVE_DISCOVERY.md).
+
+## Controlled crawling options
+
+The existing `discover run` accepts `--crawl`, `--validate-get`, `--max-depth` (default 2, maximum 5), `--max-pages` (default 25, maximum 100), and `--max-assets` (default 10, maximum 20). Existing `--max-resources` bounds the shared request allowance. Passive methods remain the default selection.
+
+See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
