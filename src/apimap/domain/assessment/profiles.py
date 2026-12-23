@@ -6,11 +6,19 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from apimap.domain.assessment.modules import Identifier, Mode, ModuleRegistry, Record, Risk, Setting
+from apimap.domain.assessment.modules import (
+    Identifier,
+    Mode,
+    ModuleRegistry,
+    Record,
+    Risk,
+    Setting,
+    SnapshotRecord,
+)
 from apimap.domain.catalog import validate_description, validate_name
 
 
-class ModuleSelection(Record):
+class ModuleSelection(SnapshotRecord):
     module_id: Identifier
     configuration: Annotated[tuple[Setting, ...], Field(max_length=32)] = ()
 
@@ -29,7 +37,7 @@ class ModuleSelection(Record):
         )
 
 
-class ExecutionLimits(Record):
+class ExecutionLimits(SnapshotRecord):
     task_request_budget: Annotated[int, Field(ge=1, le=10_000)] = 25
     request_budget: Annotated[int, Field(ge=1, le=10_000)]
     max_concurrency: Annotated[int, Field(ge=1, le=32)]
@@ -41,7 +49,7 @@ class ExecutionLimits(Record):
         return self
 
 
-class ProfileSettings(Record):
+class ProfileSettings(SnapshotRecord):
     modules: Annotated[tuple[ModuleSelection, ...], Field(max_length=32)] = ()
     mode: Mode
     max_risk: Risk

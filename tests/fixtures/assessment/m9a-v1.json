@@ -1,0 +1,20 @@
+{
+  "profile_name": "HTTP configuration",
+  "custom_profile_id": "00000000-0000-4000-8000-000000000001",
+  "settings": {
+    "modules": [{"module_id": "http-methods-security-headers", "configuration": [{"key": "endpoints", "value": []}]}],
+    "mode": "passive",
+    "max_risk": 1,
+    "limits": {"request_budget": 25, "task_request_budget": 25, "max_concurrency": 1}
+  },
+  "modules": [
+    {
+      "module_id": "http-methods-security-headers",
+      "version": "1.0.0",
+      "checks": ["http-methods", "strict-transport-security", "content-security-policy", "x-content-type-options", "referrer-policy", "permissions-policy"],
+      "task_kinds": ["endpoint"]
+    }
+  ],
+  "endpoint_ids": ["00000000-0000-4000-8000-000000000002"],
+  "authentication_ids": ["00000000-0000-4000-8000-000000000003"]
+}

@@ -1,12 +1,28 @@
 """Historical assessment snapshots, task identity, and outcome validation."""
 
+import json
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Protocol
+from typing import Annotated, Literal, Protocol, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BeforeValidator,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic.config import ExtraValues
 
 from apimap.domain.assessment.authentication_details import AuthenticationDetail
 from apimap.domain.assessment.header_details import HeaderDetail, HeaderRemediation
@@ -14,6 +30,8 @@ from apimap.domain.assessment.modules import (
     ApprovedEndpoint,
     Cancellation,
     Capability,
+    ContractDetails,
+    ExecutionContract,
     Identifier,
     Mode,
     ModuleRegistry,
@@ -21,12 +39,14 @@ from apimap.domain.assessment.modules import (
     RequestBudget,
     SafeHTTP,
     Setting,
+    SnapshotRecord,
     TaskKind,
     Version,
 )
 from apimap.domain.assessment.profiles import ProfileSettings
+from apimap.domain.authentication import AuthMethod
 from apimap.domain.catalog import TargetContext, validate_name
-from apimap.domain.endpoints import Method
+from apimap.domain.endpoints import MAX_PATH, Method, normalize_endpoint_path
 from apimap.domain.scope import Category, Effect, TargetScope, normalize_pattern
 from apimap.domain.urls import parse_url
 
@@ -36,7 +56,7 @@ MAX_SCOPE_RULES = 128
 MAX_TASK_ATTEMPTS = 16
 
 
-class PinnedModule(Record):
+class PinnedModule(SnapshotRecord):
     module_id: Identifier
     version: Version
     checks: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=64)]
@@ -48,6 +68,7 @@ class PinnedModule(Record):
     requires_authentication: bool | None = Field(
         default=None, exclude_if=lambda required: required is None
     )
+    contract: ContractDetails | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_identity(self) -> "PinnedModule":
@@ -57,18 +78,245 @@ class PinnedModule(Record):
             raise ValueError("Pinned checks and task kinds must be unique.")
         if self.requires_authentication is False and self.max_authentication_profiles is not None:
             raise ValueError("A pinned authentication limit requires authentication.")
+        if "contract" in self.model_fields_set:
+            self.execution_contract()
+        return self
+
+    def execution_contract(self) -> ExecutionContract:
+        details = self.contract
+        if details is None or self.requires_authentication is None:
+            raise ValueError(
+                "A complete module contract requires explicit authentication metadata."
+            )
+        return ExecutionContract(
+            contract_version=details.contract_version,
+            module_id=self.module_id,
+            version=self.version,
+            modes=details.modes,
+            risk=details.risk,
+            task_kinds=self.task_kinds,
+            capabilities=details.capabilities,
+            max_authentication_profiles=self.max_authentication_profiles,
+            requires_authentication=self.requires_authentication,
+            options=details.options,
+            checks=self.checks,
+        )
+
+
+_SUBMICROSECOND_PRECISION = re.compile(r"[.,][0-9]{7}")
+_AWARE_DATETIME = TypeAdapter(AwareDatetime)
+
+
+def _parse_revision(value: object, info: ValidationInfo) -> object:
+    if isinstance(value, str):
+        if _SUBMICROSECOND_PRECISION.search(value):
+            raise ValueError("Revision timestamps allow at most six fractional-second digits.")
+        if info.mode == "json":
+            # A before-validator hands Python values to the underlying datetime schema.
+            return _AWARE_DATETIME.validate_json(json.dumps(value), strict=True)
+    return value
+
+
+def _utc_revision(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("Revision timestamp is outside the UTC datetime range.") from None
+
+
+type RevisionTimestamp = Annotated[
+    AwareDatetime,
+    BeforeValidator(_parse_revision),
+    AfterValidator(_utc_revision),
+    PlainSerializer(
+        lambda value: value.isoformat(timespec="microseconds").removesuffix("+00:00") + "Z",
+        return_type=str,
+        when_used="json",
+    ),
+]
+
+
+class ProfileSourcePin(SnapshotRecord):
+    kind: Literal["builtin", "custom"]
+    definition_digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}\z")]
+    revision: RevisionTimestamp | None
+
+    @model_validator(mode="after")
+    def validate_revision(self) -> "ProfileSourcePin":
+        if (self.kind == "custom") != (self.revision is not None):
+            raise ValueError("Only custom profile sources require a revision.")
         return self
 
 
-class ScanSnapshot(Record):
+class EndpointIdentityPin(SnapshotRecord):
+    id: UUID
+    method: Method
+    path: Annotated[str, Field(min_length=1, max_length=MAX_PATH)]
+
+    @field_validator("path")
+    @classmethod
+    def normalized_path(cls, path: str) -> str:
+        if normalize_endpoint_path(path) != path:
+            raise ValueError("Pinned endpoint paths must be normalized.")
+        return path
+
+
+class AuthenticationReferencePin(SnapshotRecord):
+    id: UUID
+    method: AuthMethod
+    revision: RevisionTimestamp
+
+
+class SnapshotReferences(SnapshotRecord):
+    source: ProfileSourcePin
+    endpoints: Annotated[tuple[EndpointIdentityPin, ...], Field(max_length=MAX_ENDPOINTS)]
+    authentication: Annotated[
+        tuple[AuthenticationReferencePin, ...], Field(max_length=MAX_AUTH_PROFILES)
+    ]
+
+    @field_validator("endpoints")
+    @classmethod
+    def order_endpoints(
+        cls, pins: tuple[EndpointIdentityPin, ...]
+    ) -> tuple[EndpointIdentityPin, ...]:
+        return tuple(sorted(pins, key=lambda pin: pin.id))
+
+    @field_validator("authentication")
+    @classmethod
+    def order_authentication(
+        cls, pins: tuple[AuthenticationReferencePin, ...]
+    ) -> tuple[AuthenticationReferencePin, ...]:
+        return tuple(sorted(pins, key=lambda pin: pin.id))
+
+
+class _DuplicateSnapshotKey(ValueError):
+    pass
+
+
+def _unique_snapshot_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise _DuplicateSnapshotKey
+    return fields
+
+
+_CHECKED_SNAPSHOT_JSON = object()
+
+
+def _is_v2(version: object) -> bool:
+    return type(version) is int and version == 2
+
+
+class ScanSnapshot(SnapshotRecord):
     profile_name: str
     custom_profile_id: UUID | None
     settings: ProfileSettings
     modules: Annotated[tuple[PinnedModule, ...], Field(max_length=32)]
     endpoint_ids: Annotated[tuple[UUID, ...], Field(max_length=MAX_ENDPOINTS)]
     authentication_ids: Annotated[tuple[UUID, ...], Field(max_length=MAX_AUTH_PROFILES)]
+    format_version: Literal[2] | None = Field(
+        default=None, exclude_if=lambda version: version is None
+    )
+    references: SnapshotReferences | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     _validate_name = field_validator("profile_name")(validate_name)
+
+    @classmethod
+    def model_validate(
+        cls,
+        obj: object,
+        *,
+        strict: bool | None = None,
+        extra: ExtraValues | None = None,
+        from_attributes: bool | None = None,
+        context: object = None,
+        by_alias: bool | None = None,
+        by_name: bool | None = None,
+    ) -> Self:
+        if isinstance(obj, (Mapping, ScanSnapshot)):
+            version = obj.get("format_version") if isinstance(obj, Mapping) else obj.format_version
+            if _is_v2(version):
+                strict = True
+                extra = "forbid"
+        return super().model_validate(
+            obj,
+            strict=strict,
+            extra=extra,
+            from_attributes=from_attributes,
+            context=context,
+            by_alias=by_alias,
+            by_name=by_name,
+        )
+
+    @classmethod
+    def model_validate_json(
+        cls,
+        json_data: str | bytes | bytearray,
+        *,
+        strict: bool | None = None,
+        extra: ExtraValues | None = None,
+        context: object = None,
+        by_alias: bool | None = None,
+        by_name: bool | None = None,
+    ) -> Self:
+        # Check the original object pairs before Pydantic collapses duplicate keys.
+        # Use the original JSON for Pydantic's strict JSON-mode validation.
+        try:
+            data = json.loads(json_data, object_pairs_hook=_unique_snapshot_object)
+        except _DuplicateSnapshotKey:
+            error = "Assessment snapshot JSON contains duplicate object keys."
+        except (ValueError, RecursionError):
+            error = "Invalid assessment snapshot JSON."
+        else:
+            # Risk is an IntEnum. The JSON decoder accepts bools/floats as enum
+            # values even in strict mode, so check before that coercion.
+            if isinstance(data, dict) and _is_v2(data.get("format_version")):
+                settings = data.get("settings")
+                if (
+                    isinstance(settings, dict)
+                    and "max_risk" in settings
+                    and type(settings["max_risk"]) is not int
+                ):
+                    raise ValidationError.from_exception_data(
+                        cls.__name__,
+                        [
+                            {
+                                "type": "value_error",
+                                "loc": ("settings", "max_risk"),
+                                "input": None,
+                                "ctx": {
+                                    "error": "Snapshot format 2 requires an integer risk ceiling."
+                                },
+                            }
+                        ],
+                        hide_input=True,
+                    )
+                strict = True
+                extra = "forbid"
+                context = _CHECKED_SNAPSHOT_JSON
+            return super().model_validate_json(
+                json_data,
+                strict=strict,
+                extra=extra,
+                context=context,
+                by_alias=by_alias,
+                by_name=by_name,
+            )
+        raise ValidationError.from_exception_data(
+            cls.__name__,
+            [{"type": "value_error", "input": None, "ctx": {"error": error}}],
+            hide_input=True,
+        ) from None
+
+    @field_validator("format_version", mode="before")
+    @classmethod
+    def explicit_format_version(cls, version: object) -> object:
+        # Instance revalidation sees the default None. Presence is checked below.
+        if version is not None and not _is_v2(version):
+            raise ValueError("Unsupported assessment snapshot format version.")
+        return version
 
     @field_validator("endpoint_ids", "authentication_ids")
     @classmethod
@@ -76,7 +324,9 @@ class ScanSnapshot(Record):
         return tuple(sorted(references))
 
     @model_validator(mode="after")
-    def validate_snapshot(self) -> "ScanSnapshot":
+    def validate_snapshot(self, info: ValidationInfo) -> "ScanSnapshot":
+        if self.format_version is None and "format_version" in self.model_fields_set:
+            raise ValueError("Unsupported assessment snapshot format version.")
         if tuple(module.module_id for module in self.modules) != tuple(
             selection.module_id for selection in self.settings.modules
         ):
@@ -99,9 +349,59 @@ class ScanSnapshot(Record):
                     f"Module '{module.module_id}' requires at least one selected "
                     "authentication profile."
                 )
+        if self.format_version == 2:
+            if info.mode == "json" and info.context is not _CHECKED_SNAPSHOT_JSON:
+                raise ValueError("Read format 2 JSON with ScanSnapshot.model_validate_json().")
+            self._validate_modern_snapshot()
+        elif "references" in self.model_fields_set or any(
+            "contract" in module.model_fields_set for module in self.modules
+        ):
+            raise ValueError("Execution contracts and references require snapshot format 2.")
         if len(self.model_dump_json().encode()) > 384 * 1024:
             raise ValueError("The scan configuration snapshot exceeds its storage limit.")
         return self
+
+    def _validate_modern_snapshot(self) -> None:
+        if (
+            "modules" not in self.settings.model_fields_set
+            or "task_request_budget" not in self.settings.limits.model_fields_set
+            or any(
+                "configuration" not in selection.model_fields_set
+                for selection in self.settings.modules
+            )
+        ):
+            raise ValueError("Snapshot format 2 requires explicit resolved profile settings.")
+        references = self.references
+        if references is None:
+            raise ValueError("Snapshot format 2 requires complete reference metadata.")
+        if (references.source.kind == "custom") != (self.custom_profile_id is not None):
+            raise ValueError("The source kind must match the historical profile reference.")
+        if tuple(pin.id for pin in references.endpoints) != self.endpoint_ids:
+            raise ValueError("Endpoint pins must match the selected endpoint UUIDs.")
+        if tuple(pin.id for pin in references.authentication) != self.authentication_ids:
+            raise ValueError("Authentication pins must match the selected authentication UUIDs.")
+        # Paths have already passed the inventory's normalization rules.
+        if len({(pin.method, pin.path) for pin in references.endpoints}) != len(
+            references.endpoints
+        ):
+            raise ValueError("Pinned endpoint method and path pairs must be unique.")
+
+        get_ids = {pin.id for pin in references.endpoints if pin.method == Method.GET}
+        for module, selection in zip(self.modules, self.settings.modules, strict=True):
+            contract = module.execution_contract()
+            if self.settings.mode not in contract.modes or contract.risk > self.settings.max_risk:
+                raise ValueError("The execution contract is incompatible with the profile.")
+            if Capability.APPROVED_ENDPOINTS in contract.capabilities and not self.endpoint_ids:
+                raise ValueError("A selected assessment module requires approved endpoints.")
+            options = {option.key: option for option in contract.options}
+            if options.keys() != {setting.key for setting in selection.configuration}:
+                raise ValueError("Resolved configuration must match the pinned option keys.")
+            for setting in selection.configuration:
+                option = options[setting.key]
+                if not option.accepts(setting.value):
+                    raise ValueError("Resolved configuration violates the pinned option schema.")
+                if isinstance(setting.value, tuple) and not get_ids.issuperset(setting.value):
+                    raise ValueError("Configured endpoints must be pinned GET endpoints.")
 
     @classmethod
     def capture(

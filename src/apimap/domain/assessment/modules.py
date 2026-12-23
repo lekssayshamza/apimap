@@ -1,13 +1,22 @@
 """Assessment declarations and the capability interface for trusted built-ins."""
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from hashlib import sha256
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from apimap.domain.endpoints import EndpointKey, Method
 
@@ -17,15 +26,22 @@ type Identifier = Annotated[
 type Version = Annotated[
     str, StringConstraints(pattern=r"^(0|[1-9][0-9]{0,5})(\.(0|[1-9][0-9]{0,5})){2}\z")
 ]
-type SettingValue = (
+type OptionValueV1 = (
     bool
     | Annotated[int, Field(ge=0, le=100_000)]
     | Annotated[tuple[UUID, ...], Field(max_length=128)]
 )
+type SettingValue = OptionValueV1
 
 
 class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
+
+
+class SnapshotRecord(Record):
+    """Recheck field constraints when a snapshot contains preconstructed records."""
+
+    model_config = ConfigDict(revalidate_instances="always")
 
 
 class Mode(StrEnum):
@@ -49,7 +65,7 @@ class Capability(StrEnum):
     SELECTED_AUTHENTICATION = "selected-authentication"
 
 
-class Setting(Record):
+class Setting(SnapshotRecord):
     key: Identifier
     value: SettingValue
 
@@ -108,6 +124,161 @@ class Option(Record):
         )
 
 
+class EndpointSelectionContract(SnapshotRecord):
+    """Version 1 accepts only approved GET IDs. An empty list selects all approved GETs."""
+
+    version: Annotated[int, Field(ge=1, le=1)]
+    max_items: Annotated[int, Field(ge=128, le=128)]
+    unique: bool
+
+    @model_validator(mode="after")
+    def validate_uniqueness(self) -> "EndpointSelectionContract":
+        if not self.unique:
+            raise ValueError("Endpoint selections must be unique.")
+        return self
+
+
+class OptionContract(SnapshotRecord):
+    key: Identifier
+    kind: Literal["boolean", "integer", "endpoint-uuids"]
+    default: OptionValueV1
+    minimum: Annotated[int, Field(ge=0, le=100_000)] | None
+    maximum: Annotated[int, Field(ge=0, le=100_000)] | None
+    endpoint_selection: EndpointSelectionContract | None
+
+    @model_validator(mode="after")
+    def validate_schema(self) -> "OptionContract":
+        # Keep the V1 rules independent of the live Option validator.
+        if (self.kind == "endpoint-uuids") != (self.endpoint_selection is not None):
+            raise ValueError("Option contract kind does not match its schema.")
+        if self.kind == "integer":
+            if self.minimum is None or self.maximum is None:
+                raise ValueError("Integer option contracts require bounds.")
+        elif self.minimum is not None or self.maximum is not None:
+            raise ValueError("Only integer option contracts accept numeric bounds.")
+        if not self.accepts(self.default):
+            raise ValueError("Option contract kind does not match its schema or default.")
+        return self
+
+    def accepts(self, value: object) -> bool:
+        if self.kind == "boolean":
+            return isinstance(value, bool)
+        if self.kind == "integer":
+            return (
+                type(value) is int
+                and self.minimum is not None
+                and self.maximum is not None
+                and self.minimum <= value <= self.maximum
+            )
+        selection = self.endpoint_selection
+        return (
+            selection is not None
+            and isinstance(value, tuple)
+            and len(value) <= selection.max_items
+            and all(isinstance(entry, UUID) for entry in value)
+            and len(set(value)) == len(value)
+        )
+
+    @classmethod
+    def capture(cls, option: Option) -> "OptionContract":
+        kind: Literal["boolean", "integer", "endpoint-uuids"]
+        if option.endpoint_selection:
+            kind = "endpoint-uuids"
+        else:
+            kind = "boolean" if isinstance(option.default, bool) else "integer"
+        return cls(
+            key=option.key,
+            kind=kind,
+            default=option.default,
+            minimum=option.minimum,
+            maximum=option.maximum,
+            endpoint_selection=(
+                EndpointSelectionContract(version=1, max_items=128, unique=True)
+                if option.endpoint_selection
+                else None
+            ),
+        )
+
+
+class ContractDetails(SnapshotRecord):
+    """Execution properties not already stored in a module pin."""
+
+    contract_version: Annotated[int, Field(ge=1, le=1)]
+    modes: Annotated[tuple[Mode, ...], Field(min_length=1, max_length=2)]
+    risk: Risk
+    capabilities: Annotated[tuple[Capability, ...], Field(max_length=3)]
+    options: Annotated[tuple[OptionContract, ...], Field(max_length=32)]
+
+    @field_validator("risk", mode="before")
+    @classmethod
+    def strict_risk(cls, value: object) -> object:
+        if not isinstance(value, Risk) and type(value) is not int:
+            raise ValueError("Contract risk must be an integer risk classification.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_details(self) -> "ContractDetails":
+        if any(
+            len(set(values)) != len(values)
+            for values in (
+                self.modes,
+                self.capabilities,
+                tuple(option.key for option in self.options),
+            )
+        ):
+            raise ValueError("Execution contract entries must be unique.")
+        if sum(option.endpoint_selection is not None for option in self.options) > 1:
+            raise ValueError(
+                "An execution contract can have at most one endpoint-selection option."
+            )
+        if (
+            Capability.SELECTED_AUTHENTICATION in self.capabilities
+            and Capability.SAFE_HTTP not in self.capabilities
+        ):
+            raise ValueError("Selected authentication requires the safe HTTP capability.")
+        return self
+
+
+class ExecutionContract(ContractDetails):
+    module_id: Identifier
+    version: Version
+    task_kinds: Annotated[tuple[TaskKind, ...], Field(min_length=1, max_length=2)]
+    checks: Annotated[tuple[Identifier, ...], Field(min_length=1, max_length=64)]
+    requires_authentication: bool
+    max_authentication_profiles: Annotated[int, Field(ge=1, le=16)] | None
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> "ExecutionContract":
+        if len(set(self.task_kinds)) != len(self.task_kinds) or len(set(self.checks)) != len(
+            self.checks
+        ):
+            raise ValueError("Contract checks and task kinds must be unique.")
+        if self.requires_authentication != (
+            Capability.SELECTED_AUTHENTICATION in self.capabilities
+        ):
+            raise ValueError("The authentication prerequisite must match the pinned capabilities.")
+        if self.max_authentication_profiles is not None and not self.requires_authentication:
+            raise ValueError("An authentication-selection limit requires selected authentication.")
+        return self
+
+    def canonical_bytes(self) -> bytes:
+        # Modes and capabilities are sets. Option keys determine option order.
+        # Check and task-kind order, and UUID order inside option defaults, are retained.
+        data = self.model_dump(mode="json")
+        data["modes"] = sorted(mode.value for mode in self.modes)
+        data["capabilities"] = sorted(capability.value for capability in self.capabilities)
+        data["options"] = [
+            option.model_dump(mode="json")
+            for option in sorted(self.options, key=lambda option: option.key)
+        ]
+        return json.dumps(
+            data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+
+    def fingerprint(self) -> str:
+        return sha256(self.canonical_bytes()).hexdigest()
+
+
 class ModuleDeclaration(Record):
     module_id: Identifier
     version: Version
@@ -152,6 +323,21 @@ class ModuleDeclaration(Record):
     def requires_authentication(self) -> bool:
         return Capability.SELECTED_AUTHENTICATION in self.capabilities
 
+    def execution_contract(self) -> ExecutionContract:
+        return ExecutionContract(
+            contract_version=1,
+            module_id=self.module_id,
+            version=self.version,
+            modes=self.modes,
+            risk=self.risk,
+            task_kinds=self.task_kinds,
+            capabilities=self.capabilities,
+            max_authentication_profiles=self.max_authentication_profiles,
+            requires_authentication=self.requires_authentication,
+            options=tuple(OptionContract.capture(option) for option in self.options),
+            checks=self.checks,
+        )
+
     def validate_authentication_selection(self, ids: tuple[UUID, ...]) -> None:
         limit = self.max_authentication_profiles
         if limit is not None and not 1 <= len(ids) <= limit:
@@ -193,6 +379,13 @@ class ModuleRegistry:
     def implementation(self, module_id: str) -> "AssessmentModule":
         declaration = self.get(module_id)
         return self._implementations[declaration.module_id]
+
+    def execution_contract(self, module_id: str) -> ExecutionContract:
+        registered = self.get(module_id).execution_contract()
+        implementation = self.implementation(module_id).declaration.execution_contract()
+        if registered.canonical_bytes() != implementation.canonical_bytes():
+            raise ValueError("Registered and implementation execution contracts differ.")
+        return registered
 
     def configuration(self, module_id: str, values: Mapping[str, object]) -> tuple[Setting, ...]:
         options = {option.key: option for option in self.get(module_id).options}

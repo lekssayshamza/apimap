@@ -1,7 +1,8 @@
 """Assessment use cases and ownership constraints on PostgreSQL."""
 
+import json
 from asyncio import gather, run
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -9,6 +10,7 @@ import pytest
 from alembic import command
 from conftest import DeclarationOnlyModule
 from psycopg import errors
+from pydantic import ValidationError
 from sqlalchemy import Connection
 from sqlalchemy.engine import URL
 from test_postgres import _connect, _revision
@@ -25,11 +27,13 @@ from apimap.domain.assessment.scans import (
     ErrorCode,
     Outcome,
     ResultReason,
+    ScanSnapshot,
     ScanStatus,
     TaskStatus,
 )
 from apimap.domain.endpoints import ReviewStatus
 from apimap.domain.scope import Category, Effect
+from apimap.infrastructure.database.assessment_repository import assessment_transaction
 from apimap.infrastructure.database.migration import migration_config, upgrade_database
 from apimap.infrastructure.database.session import DatabaseOptions, open_database
 from apimap.infrastructure.workspace import resolve_workspace
@@ -180,6 +184,44 @@ def test_profiles_are_project_owned_and_scans_keep_history(
         assert await service.scans(setup.other_target_id) == [active]
         with pytest.raises(InputError, match="scan history"):
             await setup.catalog.prepare_deletion(target="api")
+
+    run(exercise())
+
+
+def test_scan_insert_validates_snapshot_and_writes_only_v1(
+    setup: AssessmentSetup, postgres_url: URL
+) -> None:
+    async def exercise() -> None:
+        scan = await setup.service.create_scan(setup.target_id, builtin="safe")
+        original = scan.configuration.model_dump(mode="json")
+        modern = ScanSnapshot.model_validate_json(
+            json.dumps(
+                original
+                | {
+                    "format_version": 2,
+                    "references": {
+                        "source": {
+                            "kind": "builtin",
+                            "definition_digest": "0" * 64,
+                            "revision": None,
+                        },
+                        "endpoints": [],
+                        "authentication": [],
+                    },
+                }
+            )
+        )
+        malformed = scan.configuration.model_copy(update={"format_version": 3})
+        options = DatabaseOptions(postgres_url, 5, 1, 0)
+        async with assessment_transaction(options) as repository:
+            with pytest.raises(InputError, match="require a V1"):
+                await repository.create_scan(replace(scan, id=uuid4(), configuration=modern))
+            with pytest.raises(ValidationError, match="Unsupported assessment snapshot"):
+                await repository.create_scan(replace(scan, id=uuid4(), configuration=malformed))
+        with _connect(postgres_url) as db:
+            assert db.execute("SELECT configuration_snapshot FROM scans").fetchall() == [
+                (original,)
+            ]
 
     run(exercise())
 

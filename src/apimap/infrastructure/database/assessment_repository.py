@@ -231,6 +231,9 @@ class AssessmentRepository(CatalogRepository):
             raise InputError("Scan authentication references must belong to this target.")
 
     async def create_scan(self, scan: Scan) -> None:
+        configuration = ScanSnapshot.model_validate(scan.configuration)
+        if configuration.format_version is not None:
+            raise InputError("New scans currently require a V1 assessment snapshot.")
         self._session.add(
             ScanRow(
                 id=scan.id,
@@ -239,7 +242,7 @@ class AssessmentRepository(CatalogRepository):
                 assessment_profile_id=scan.assessment_profile_id,
                 mode=scan.mode,
                 status=scan.status,
-                configuration_snapshot=scan.configuration.model_dump(mode="json"),
+                configuration_snapshot=configuration.model_dump(mode="json"),
                 authorization_context=scan.authorization.model_dump(mode="json"),
                 created_at=scan.created_at,
             )

@@ -1,0 +1,22 @@
+{
+  "profile_name": "Authentication comparison",
+  "custom_profile_id": "00000000-0000-4000-8000-000000000001",
+  "settings": {
+    "modules": [{"module_id": "authentication-access-comparison", "configuration": [{"key": "endpoints", "value": []}]}],
+    "mode": "active",
+    "max_risk": 1,
+    "limits": {"request_budget": 4, "task_request_budget": 4, "max_concurrency": 1}
+  },
+  "modules": [
+    {
+      "module_id": "authentication-access-comparison",
+      "version": "1.0.0",
+      "checks": ["authentication-access-comparison"],
+      "task_kinds": ["endpoint"],
+      "requires_authentication": true,
+      "max_authentication_profiles": 1
+    }
+  ],
+  "endpoint_ids": ["00000000-0000-4000-8000-000000000002"],
+  "authentication_ids": ["00000000-0000-4000-8000-000000000003"]
+}
