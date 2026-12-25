@@ -53,6 +53,13 @@ from apimap.infrastructure.workspace import WorkspacePaths
 from apimap.shared.exceptions import InputError
 
 
+class StalePlan(InputError):
+    """Current authoritative data no longer matches the reviewed plan."""
+
+    def __init__(self) -> None:
+        super().__init__("The assessment plan is stale. Resolve and review it again.")
+
+
 class Assessment(CatalogSelection):
     def __init__(
         self,
@@ -187,6 +194,14 @@ class Assessment(CatalogSelection):
                 max_concurrency=resolved.limits.max_concurrency,
             ),
         )
+        modules = tuple(
+            PinnedModule.from_contract(self._registry.execution_contract(selection.module_id))
+            for selection in settings.modules
+        )
+        for module in modules:
+            self._registry.get(module.module_id).validate_authentication_selection(
+                authentication_ids
+            )
         scope = TargetScope(target, project.status, await repository.rules(target))
         endpoints = await repository.approved_endpoints(owner, endpoint_ids)
         if len(endpoints) != len(endpoint_ids) or any(
@@ -207,12 +222,7 @@ class Assessment(CatalogSelection):
                 profile_name=profile.name,
                 custom_profile_id=profile_id,
                 settings=settings,
-                modules=tuple(
-                    PinnedModule.from_contract(
-                        self._registry.execution_contract(selection.module_id)
-                    )
-                    for selection in settings.modules
-                ),
+                modules=modules,
                 endpoint_ids=endpoint_ids,
                 authentication_ids=authentication_ids,
                 references=SnapshotReferences(
@@ -295,7 +305,7 @@ class Assessment(CatalogSelection):
             raise InputError("An active-only acknowledgment is required for active scan plans.")
         async with self._project_operation(write=True) as (repository, project):
             if project.id != reviewed.project_id:
-                raise InputError("The reviewed assessment plan belongs to a different project.")
+                raise StalePlan()
             try:
                 current = await self._resolve_plan(
                     repository,
@@ -307,11 +317,9 @@ class Assessment(CatalogSelection):
                     config.authentication_ids,
                 )
             except (ValueError, InputError):
-                raise InputError(
-                    "The assessment plan is stale. Resolve and review it again."
-                ) from None
+                raise StalePlan() from None
             if current != reviewed:
-                raise InputError("The assessment plan is stale. Resolve and review it again.")
+                raise StalePlan()
             now = datetime.now(UTC)
             scan = Scan(
                 uuid4(),

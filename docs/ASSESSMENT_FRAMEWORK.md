@@ -98,8 +98,39 @@ configuration itself identifies the scope used in the plan. The requested
 settings remain visible alongside the effective concurrency and HTTP limits.
 The receipt qualifies how the plan was confirmed and records its digest and
 acceptance time. Current scope, authorization, and lease ownership still govern
-execution. The CLI and the original `create_scan()` API continue to create V1
-scans in this phase.
+execution. The CLI uses V2 by default. The original `create_scan()` API and
+`scan start --legacy-v1 --confirm-authorized` retain V1 creation.
+
+`scan plan` previews the resolved plan without sending HTTP requests or creating
+a scan, task, or acceptance receipt. Supply the same target, preset or profile,
+and repeated endpoint and authentication UUID options to `scan plan` and
+`scan start`. The preview shows which approved routes are eligible for
+assessment HTTP, which module tasks are planned, and the requested limits next
+to the ceilings that govern execution. For example, the `thorough` preset
+requests eight workers and its V2 ceiling is four. The built-in presets select
+no modules. Approved routes that lack a concrete GET may produce skipped
+observations where a module schedules a task for them.
+
+With terminal input and output, `scan start` shows the V2 plan and digest,
+then asks for authorization. The initial prompt defaults to No and accepts
+`y` or `yes`. If acceptance finds the reviewed plan is stale, the previous
+confirmation expires. The CLI shows the replacement plan and its digest and
+requires `accept <first 12 digest characters>` exactly as displayed, including
+case and spacing, followed by Enter. Empty, invalid, and interrupted input stop
+the command before acceptance. An invocation allows up to three reviews.
+
+For automation, pass `--confirm-authorized`. To bind authorization to a digest
+from an earlier preview, also pass `--plan-digest DIGEST`. A mismatch or a stale
+plan stops the command. Automation must resolve and review a new plan before
+retrying. `--quiet` still shows the V2 plan and digest during preview and
+acceptance, including when using `--confirm-authorized`. It suppresses routine
+scan status messages.
+
+Use `scan plan --format json` for a deterministic document containing
+`schema_version`, `plan_digest`, and `plan`. The nested
+`plan.configuration.format_version` is the snapshot version. Authentication
+references contain UUIDs, methods, and revisions. Treat hostnames and routes as
+internal assessment data when sharing previews.
 
 ## Lifecycle and identity
 
@@ -151,8 +182,8 @@ separately from the immutable snapshot. Startup, resume, each task admission,
 and each HTTP admission validate live ownership, active project and target,
 authorization expiry and revocation, exact effective scope, approved endpoint
 UUIDs, authentication references, and pinned modules. Any scope change requires
-a new authorized scan. The CLI requires `--confirm-authorized` for start and
-resume. The original scope and authorization snapshots remain historical.
+a new authorized scan. CLI resume requires `--confirm-authorized`. The original
+scope and authorization snapshots remain historical.
 
 V2 also checks the receipt and exact route identities, module contracts, and
 authentication method and revision. The executor checks these before credential
@@ -204,7 +235,10 @@ repeating its own HTTP work. External HTTP side effects cannot be made exactly-o
 Examples use project and resource UUIDs from the catalog.
 
 ```sh
-apimap --project example scan start --target TARGET_UUID --builtin safe --confirm-authorized
+apimap --project example scan plan --target TARGET_UUID --builtin safe
+apimap --project example scan plan --target TARGET_UUID --builtin safe --format json
+apimap --project example scan start --target TARGET_UUID --builtin safe
+apimap --project example scan start --target TARGET_UUID --builtin safe --confirm-authorized --plan-digest DIGEST
 apimap --project example scan status TARGET_UUID SCAN_UUID
 apimap --project example scan cancel TARGET_UUID SCAN_UUID
 apimap --project example scan resume TARGET_UUID SCAN_UUID --confirm-authorized

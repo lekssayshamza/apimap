@@ -117,6 +117,10 @@ class EndpointKey:
     method: Method
     path: str
 
+    @property
+    def is_concrete_get(self) -> bool:
+        return self.method == Method.GET and "{" not in self.path
+
     @classmethod
     def normalize(cls, method: str, path: str) -> "EndpointKey":
         return cls(normalize_method(method), normalize_endpoint_path(path))

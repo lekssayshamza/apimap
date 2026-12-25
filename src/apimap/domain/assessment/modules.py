@@ -306,6 +306,13 @@ class ExecutionContract(ContractDetails):
             )
         return tuple(sorted(selected)) if selected else eligible
 
+    def task_subjects(
+        self, configuration: tuple[Setting, ...], endpoints: tuple["ApprovedEndpoint", ...]
+    ) -> tuple[UUID | None, ...]:
+        selected = self.selected_endpoints(configuration, endpoints)
+        subjects: tuple[UUID | None, ...] = (None,) if TaskKind.TARGET in self.task_kinds else ()
+        return subjects + selected if TaskKind.ENDPOINT in self.task_kinds else subjects
+
 
 class ModuleDeclaration(Record):
     module_id: Identifier

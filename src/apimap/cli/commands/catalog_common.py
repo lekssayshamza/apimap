@@ -8,6 +8,7 @@ from uuid import UUID
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from apimap.application.catalog import Catalog, CatalogSelection, Deletion
 from apimap.cli.output import OutputOptions
@@ -41,7 +42,7 @@ def show_table(
     options: OutputOptions,
     title: str,
     columns: tuple[str, ...],
-    rows: Iterable[tuple[str, ...]],
+    rows: Iterable[tuple[str | Text, ...]],
     *,
     always: bool = False,
 ) -> None:

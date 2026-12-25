@@ -48,7 +48,13 @@ from apimap.domain.assessment.modules import (
 from apimap.domain.assessment.profiles import ProfileSettings
 from apimap.domain.authentication import AuthMethod
 from apimap.domain.catalog import Status, TargetContext, validate_name
-from apimap.domain.endpoints import MAX_PATH, Method, ReviewStatus, normalize_endpoint_path
+from apimap.domain.endpoints import (
+    MAX_PATH,
+    EndpointKey,
+    Method,
+    ReviewStatus,
+    normalize_endpoint_path,
+)
 from apimap.domain.scope import Category, Effect, TargetScope, normalize_pattern
 from apimap.domain.urls import parse_url
 
@@ -598,6 +604,20 @@ class ResolvedPlan(SnapshotRecord):
         if self.configuration.format_version != 2:
             raise ValueError("Plan acceptance requires an assessment snapshot in format 2.")
         return self
+
+    def task_subjects(self) -> tuple[tuple[UUID | None, ...], ...]:
+        """Planned subjects in module order. A null subject denotes a target task."""
+        refs = self.configuration.references
+        assert refs is not None
+        endpoints = tuple(
+            ApprovedEndpoint(pin.id, EndpointKey(pin.method, pin.path)) for pin in refs.endpoints
+        )
+        return tuple(
+            module.execution_contract().task_subjects(selection.configuration, endpoints)
+            for module, selection in zip(
+                self.configuration.modules, self.configuration.settings.modules, strict=True
+            )
+        )
 
     @classmethod
     def model_validate_json(

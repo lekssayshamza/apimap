@@ -322,3 +322,21 @@ See the [passive discovery guide](PASSIVE_DISCOVERY.md).
 The existing `discover run` accepts `--crawl`, `--validate-get`, `--max-depth` (default 2, maximum 5), `--max-pages` (default 25, maximum 100), and `--max-assets` (default 10, maximum 20). Existing `--max-resources` bounds the shared request allowance. Passive methods remain the default selection.
 
 See the [controlled crawling guide](CONTROLLED_CRAWLING.md).
+
+## Implemented assessment plan review
+
+- `apimap scan plan --target TARGET_UUID (--builtin PRESET | --profile PROFILE_UUID) [--endpoint ENDPOINT_UUID] [--authentication AUTH_PROFILE_UUID] [--format table|json]`
+- `apimap scan start --target TARGET_UUID (--builtin PRESET | --profile PROFILE_UUID) [--endpoint ENDPOINT_UUID] [--authentication AUTH_PROFILE_UUID] [--confirm-authorized [--plan-digest DIGEST]]`
+
+Endpoint and authentication options can repeat. The global `--project` selects
+the project. Preview is read-only. Start reviews a resolved V2 plan and defaults
+the interactive prompt to No. When either input or output is redirected, start
+requires `--confirm-authorized`. The optional digest binds the flag to a
+previous preview. After a stale interactive review, type the displayed
+`accept <first 12 digest characters>` challenge exactly, including case and
+spacing. There are at most three reviews per invocation. Explicit-flag
+acceptance exits on staleness. V2 plan and digest output remains visible under
+`--quiet`, including with explicit-flag authorization.
+Use `--legacy-v1 --confirm-authorized` for legacy V1 creation.
+
+See the [assessment framework guide](ASSESSMENT_FRAMEWORK.md#reviewed-v2-plans).

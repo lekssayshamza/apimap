@@ -24,7 +24,6 @@ from apimap.domain.assessment.modules import (
     Capability,
     ExecutionContract,
     ResponseMetadata,
-    TaskKind,
 )
 from apimap.domain.assessment.scans import (
     ASSESSMENT_HTTP_POLICY,
@@ -41,7 +40,7 @@ from apimap.domain.assessment.scans import (
     task_key,
 )
 from apimap.domain.catalog import TargetContext
-from apimap.domain.endpoints import Method, ReviewStatus, endpoint_scope
+from apimap.domain.endpoints import ReviewStatus, endpoint_scope
 from apimap.domain.scope import TargetScope
 from apimap.domain.urls import parse_url
 from apimap.infrastructure.credential_crypto import CredentialIdentity, require_key, unseal
@@ -201,7 +200,7 @@ class _HTTPAdapter:
             self.task.endpoint_id is not None and self.task.endpoint_id != endpoint_id
         ):
             raise ExecutionDenied("The endpoint is outside the task selection.")
-        if endpoint.route.method != Method.GET or "{" in endpoint.route.path:
+        if not endpoint.route.is_concrete_get:
             raise ExecutionDenied("Assessment HTTP currently requires a concrete GET endpoint.")
         if authentication_id is not None and (
             Capability.SELECTED_AUTHENTICATION not in declaration.capabilities
@@ -606,13 +605,7 @@ class AssessmentExecutor(Assessment):
             configuration.settings.modules,
             strict=True,
         ):
-            selected_ids = contract.selected_endpoints(selection.configuration, endpoints)
-            subjects: tuple[UUID | None, ...] = ()
-            if TaskKind.TARGET in module.task_kinds:
-                subjects += (None,)
-            if TaskKind.ENDPOINT in module.task_kinds:
-                subjects += selected_ids
-            for endpoint in subjects:
+            for endpoint in contract.task_subjects(selection.configuration, endpoints):
                 cancel.check()
                 async with self._transaction(
                     scan.owner, token, cancel, fence=scan.id if modern else None
