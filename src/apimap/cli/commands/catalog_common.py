@@ -1,9 +1,11 @@
 """Presentation helpers for project and target commands."""
 
+import json
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
+from typing import Annotated, Literal
 from uuid import UUID
 
 import typer
@@ -14,6 +16,12 @@ from apimap.application.catalog import Catalog, CatalogSelection, Deletion
 from apimap.cli.output import OutputOptions
 from apimap.domain.catalog import identifier_uuid
 from apimap.shared.exceptions import ExitCode, InputError
+
+OutputFormat = Annotated[Literal["table", "json"], typer.Option(help="Output format.")]
+
+
+def show_json(**fields: object) -> None:
+    typer.echo(json.dumps({"schema_version": 1, **fields}, sort_keys=True))
 
 
 @contextmanager

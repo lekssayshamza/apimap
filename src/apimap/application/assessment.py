@@ -60,6 +60,13 @@ class StalePlan(InputError):
         super().__init__("The assessment plan is stale. Resolve and review it again.")
 
 
+class StaleProfile(InputError):
+    """The profile changed after it was read for editing or deletion."""
+
+    def __init__(self) -> None:
+        super().__init__("The assessment profile changed. Reopen it and reapply your changes.")
+
+
 class Assessment(CatalogSelection):
     def __init__(
         self,
@@ -94,21 +101,31 @@ class Assessment(CatalogSelection):
             yield repository, TargetContext(project.id, target.id)
 
     def _resolved(self, definition: ProfileDefinition) -> ProfileDefinition:
-        return ProfileDefinition(
-            name=definition.name,
-            description=definition.description,
-            settings=definition.settings.resolved(self._registry),
-        )
+        try:
+            settings = ProfileSettings.model_validate(definition.settings)
+            return ProfileDefinition(
+                name=definition.name,
+                description=definition.description,
+                settings=settings.resolved(self._registry, check_contracts=True),
+            )
+        except ValidationError:
+            raise InputError("Assessment data does not match its schema or bounds.") from None
+        except ValueError as error:
+            raise InputError(str(error)) from None
 
     async def create_profile(self, definition: ProfileDefinition) -> CustomProfile:
+        resolved = self._resolved(definition)
         async with self._project_operation(write=True) as (repository, project):
-            return await repository.create_profile(project.id, self._resolved(definition))
+            return await repository.create_profile(project.id, resolved)
 
     async def copy_profile(self, builtin: str, name: str) -> CustomProfile:
-        async with self._project_operation(write=True) as (repository, project):
-            return await repository.create_profile(
-                project.id, self._resolved(copy_builtin(builtin, name))
-            )
+        try:
+            definition = copy_builtin(builtin, name)
+        except ValidationError:
+            raise InputError("Assessment data does not match its schema or bounds.") from None
+        except ValueError as error:
+            raise InputError(str(error)) from None
+        return await self.create_profile(definition)
 
     async def profile(self, profile_id: UUID) -> CustomProfile:
         async with self._project_operation() as (repository, project):
@@ -119,16 +136,28 @@ class Assessment(CatalogSelection):
             return await repository.profiles(project.id)
 
     async def update_profile(
-        self, profile_id: UUID, definition: ProfileDefinition
+        self,
+        profile_id: UUID,
+        definition: ProfileDefinition,
+        *,
+        expected_revision: datetime | None = None,
     ) -> CustomProfile:
         async with self._project_operation(write=True) as (repository, project):
-            await repository.profile(project.id, profile_id)
+            current = await repository.profile(project.id, profile_id)
+            if expected_revision is not None and expected_revision != current.updated_at:
+                raise StaleProfile()
             return await repository.update_profile(
                 project.id, profile_id, self._resolved(definition)
             )
 
-    async def delete_profile(self, profile_id: UUID) -> None:
+    async def delete_profile(
+        self, profile_id: UUID, *, expected_revision: datetime | None = None
+    ) -> None:
         async with self._project_operation(write=True) as (repository, project):
+            if expected_revision is not None:
+                current = await repository.profile(project.id, profile_id)
+                if expected_revision != current.updated_at:
+                    raise StaleProfile()
             await repository.delete_profile(project.id, profile_id)
 
     async def resolve_plan(

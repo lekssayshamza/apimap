@@ -66,11 +66,64 @@ normalization, and control-character rules. Profiles may share names across
 projects or match a preset name because the service selects custom profiles by
 UUID and presets by code-defined name.
 
+Use `apimap module list` and `apimap module show MODULE_ID` to inspect the
+installed catalog. Module details include option types, defaults and bounds,
+ordered checks, authentication requirements, and the checked execution contract
+fingerprint. The fingerprint identifies the declaration contract. A module
+whose implementation declaration disagrees with the registered contract is
+reported as unavailable. These reads and built-in profile reads work offline.
+
+Create a project-owned profile with
+`apimap --project acme profile create --file headers.json`. Profile files are
+UTF-8 JSON with a 256 KiB input limit. Duplicate members, non-integer numeric
+forms, unknown fields, and invalid module options are rejected. The file
+contains the full replacement definition when used with `profile update`.
+For example, `headers.json` can contain:
+
+```json
+{
+  "name": "Headers baseline",
+  "description": "Inspect methods and response headers on selected approved endpoints.",
+  "settings": {
+    "mode": "passive",
+    "max_risk": 1,
+    "modules": [
+      {"module_id": "http-methods-security-headers", "configuration": []}
+    ],
+    "limits": {
+      "request_budget": 25,
+      "task_request_budget": 4,
+      "max_concurrency": 1
+    }
+  }
+}
+```
+
+Risk values are `1` for low and `2` for moderate. An empty module selection
+is valid. Omitted module options use their declared defaults. Profile writes
+check the registry contract, mode, risk, and options. Authentication requirements
+and limits come from those declarations. Actual authentication selections,
+endpoint ownership, approval, and effective scope are evaluated when resolving
+a scan plan. Keep credentials out of profile files, including free-text names
+and descriptions.
+
+`profile show --format json` exposes the stored definition separately from its
+current declaration compatibility. Extract `profile.definition` to start a
+replacement and use the exact `profile.revision` with `--if-revision`.
+Updates and deletion check the revision under the exclusive project lock.
+A change during review rejects the stale mutation. Reopen the profile before
+trying again. Interactive deletion collects UUID confirmation outside the
+transaction. Scripted deletion requires the UUID and expected revision.
+
 | Preset | Mode | Maximum risk | Requests | Concurrency |
 | --- | --- | --- | ---: | ---: |
 | `safe` | Passive | Low | 25 | 1 |
 | `standard` | Passive | Low | 100 | 4 |
 | `thorough` | Active | Moderate | 500 | 8 |
+
+All three presets start with no modules selected. The limits in this table
+are requested values. Use `scan plan` with a custom profile UUID or built-in
+name to review the effective limits and eligible work for a target.
 
 The service creates a scan from exactly one profile and explicitly supplied
 endpoint and authentication UUIDs. Endpoints must belong to the selected target,

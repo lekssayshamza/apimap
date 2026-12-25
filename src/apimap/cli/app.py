@@ -11,6 +11,8 @@ from apimap.cli.commands.discovery import create_discovery_cli
 from apimap.cli.commands.doctor import doctor
 from apimap.cli.commands.initialize import initialize_command
 from apimap.cli.commands.inventory import create_endpoint_cli, create_import_cli
+from apimap.cli.commands.modules import create_module_cli
+from apimap.cli.commands.profiles import create_profile_cli
 from apimap.cli.commands.project import create_project_cli
 from apimap.cli.commands.target import create_target_cli
 from apimap.cli.output import OutputOptions
@@ -84,5 +86,7 @@ def create_app() -> typer.Typer:
     app.add_typer(create_import_cli(), name="import", help="Import endpoints from local documents.")
     app.add_typer(create_discovery_cli(), name="discover", help="Inspect bounded target resources.")
     app.add_typer(create_auth_cli(), name="auth", help="Manage authentication profiles.")
+    app.add_typer(create_module_cli(), name="module", help="Inspect registered assessment modules.")
+    app.add_typer(create_profile_cli(), name="profile", help="Manage assessment profiles.")
     app.add_typer(create_scan_cli(), name="scan", help="Execute and manage assessment scans.")
     return app

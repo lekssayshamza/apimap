@@ -219,7 +219,15 @@ Acceptance:
 - Hash verification works.
 - Deleting one scan preserves evidence referenced elsewhere.
 
-## Milestone 10 — Reporting and comparisons
+## Milestone 10 — Reproducible assessment workflows and result review
+
+- M10A implemented reproducible plan resolution, immutable V2 snapshots,
+  explicit CLI review and acceptance, and runtime revalidation.
+- M10B adds the offline module catalog and project-owned assessment profile CLI,
+  with validated definition files, revision-checked replacement and deletion,
+  and preservation of historical assessment snapshots.
+
+### Follow-on reporting and comparisons
 
 Deliverables:
 - HTML report templates.

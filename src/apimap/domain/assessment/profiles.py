@@ -61,9 +61,15 @@ class ProfileSettings(SnapshotRecord):
             raise ValueError("An assessment profile cannot select a module twice.")
         return self
 
-    def resolved(self, registry: ModuleRegistry) -> "ProfileSettings":
+    def resolved(
+        self, registry: ModuleRegistry, *, check_contracts: bool = False
+    ) -> "ProfileSettings":
         for selection in self.modules:
-            declaration = registry.get(selection.module_id)
+            declaration = (
+                registry.execution_contract(selection.module_id)
+                if check_contracts
+                else registry.get(selection.module_id)
+            )
             if self.mode not in declaration.modes or declaration.risk > self.max_risk:
                 raise ValueError("A selected module is incompatible with the profile mode or risk.")
         return ProfileSettings(

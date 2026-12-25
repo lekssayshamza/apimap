@@ -119,6 +119,17 @@ endpoint can be tested with `apimap auth test PROFILE --endpoint "GET /api/me" -
 See the [authentication guide](docs/AUTHENTICATION.md) for profile management, key recovery
 limits, and verification behavior.
 
+## Assessment module catalog and profiles
+
+Run `apimap module list` or `apimap module show MODULE_ID` to inspect installed
+modules offline. List immutable presets with `apimap profile list --kind builtin`.
+Use `apimap --project PROJECT profile list` for project profiles and
+`apimap --project PROJECT profile create --file definition.json` to create one.
+Review a custom profile against a target with `apimap scan plan --target TARGET_UUID
+--profile PROFILE_UUID --endpoint ENDPOINT_UUID`.
+
+See the [catalog and profile command examples](docs/CLI_SPEC.md#11-module-catalog-and-assessment-profiles).
+
 ## Controlled crawling and GET validation
 
 Use `apimap discover run --target TARGET --crawl --validate-get --confirm-authorized` for bounded same-origin traversal and GET candidate observations. Forms remain unvalidated and observations leave endpoint review decisions intact.

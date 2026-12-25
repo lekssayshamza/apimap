@@ -212,16 +212,47 @@ OpenAPI:
 
 Use the current active project or specify the global `--project` override. New endpoints are pending. Manual registration and explicit approval enforce current offline scope, and archive blocks new approvals. Export emits a JSON object with project context, endpoint metadata, and provenance. Exit code 4 indicates a scope denial. See [Endpoint inventory and OpenAPI import](ENDPOINT_INVENTORY.md).
 
-## 11. Assessment profiles
+## 11. Module catalog and assessment profiles
 
-- `apimap profile list`
-- `apimap profile show PROFILE`
-- `apimap profile create`
-- `apimap profile copy SOURCE NAME`
-- `apimap profile edit PROFILE`
-- `apimap profile delete PROFILE`
+```sh
+apimap module list
+apimap module show authentication-access-comparison --format json
+apimap profile list --kind builtin
+apimap --project acme profile list --kind custom
+apimap --project acme profile list --kind all
+apimap profile show safe
+apimap --project acme profile copy safe "Headers baseline"
+apimap --project acme profile create --file headers.json
+apimap --project acme profile show "$PROFILE_UUID" --format json
+apimap --project acme profile update "$PROFILE_UUID" --file updated.json --if-revision "$REVISION"
+apimap --project acme profile delete "$PROFILE_UUID"
+apimap --project acme profile delete "$PROFILE_UUID" --confirm "$PROFILE_UUID" --if-revision "$REVISION"
+apimap --project acme scan plan --target "$TARGET_UUID" --profile "$PROFILE_UUID" --endpoint "$ENDPOINT_UUID"
+```
 
-Built-ins: safe, standard, thorough. Built-ins are immutable; copy before editing.
+Module and built-in profile reads work offline without a workspace. Profile
+listing defaults to `all`. Lists that include custom profiles use the current
+or explicitly selected project. The `safe`, `standard`, and `thorough` presets
+are immutable and currently have no selected modules. Copies are independent.
+Custom profiles are selected by UUID. Presets are selected by their built-in
+identifiers.
+
+The list and show commands support `--format table|json`. JSON uses
+`schema_version: 1`. Profile detail includes `profile.definition` for reuse as
+a creation or replacement file and `profile.revision` for mutation. Profile
+limits are requested values. Inspect effective ceilings with `scan plan`.
+An incompatible stored definition remains available for inspection and repair.
+Requested read output and interactive deletion review remain visible under
+`--quiet`.
+
+Updates replace the entire definition and require the current revision. Copy the
+full UTC revision, including its fractional seconds. On a conflict, reopen the
+profile, review the newer definition, and reapply your changes. Interactive
+deletion shows the revision and requires typing the displayed UUID. Scripted
+deletion requires both explicit flags shown above. Historical scans retain their
+snapshots after profile deletion.
+
+See the [definition format and examples](ASSESSMENT_FRAMEWORK.md#profiles-and-plans).
 
 ## 12. Scan
 
